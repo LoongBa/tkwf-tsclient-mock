@@ -276,4 +276,205 @@ describe("generate", () => {
       rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  describe("数组返回 handler（v1.4.4）", () => {
+    // 内联源：覆盖数组返回（[] 与 Array<> 语法、可空数组）、单实体、Connection、mutation 批量
+    const arraySource = `
+import type { ChainablePromise, Connection, Edge } from "@tkwf/tsclient";
+
+export const Query = {
+  trendPoints: { field: "trendPoints", type: "query" },
+  nullablePoints: { field: "nullablePoints", type: "query" },
+  socialAccounts: { field: "socialAccounts", type: "query" },
+  paymentLog: { field: "paymentLog", type: "query" },
+  paymentLogs: { field: "paymentLogs", type: "query" },
+  count: { field: "count", type: "query" },
+  myPoints: { field: "myPoints", type: "query" },
+} as const;
+
+export const Mutation = {
+  createBatch: { field: "createBatch", type: "mutation" },
+  changeMyPassword: { field: "changeMyPassword", type: "mutation" },
+} as const;
+
+export interface AnalysisService {
+  trendPoints(args?: TrendPointsArgs): ChainablePromise<TrendPointDto[]>;
+  nullablePoints(): ChainablePromise<TrendPointDto[] | null>;
+}
+
+export interface MemberService {
+  socialAccounts(): ChainablePromise<Array<MemberSocialAccountDto>>;
+}
+
+export interface PaymentLogService {
+  paymentLog(args?: PaymentLogArgs): ChainablePromise<PaymentLog>;
+  paymentLogs(args?: PaymentLogsArgs): ChainablePromise<PaymentLogConnection>;
+}
+
+export interface BatchService {
+  createBatch(args?: CreateBatchArgs): ChainablePromise<PaymentLogDto[]>;
+}
+
+export interface CountService {
+  count(): ChainablePromise<number>;
+}
+
+export interface MyPointsService {
+  myPoints(): ChainablePromise<number>;
+}
+
+export interface ChangeMyPasswordService {
+  changeMyPassword(): ChainablePromise<boolean>;
+}
+
+export interface TrendPointsArgs {
+  where?: TrendPointFilterInput;
+  order?: Array<TrendPointSortInput>;
+}
+
+export interface PaymentLogArgs {
+  id: number;
+}
+
+export interface PaymentLogsArgs {
+  first?: number;
+  after?: string;
+  where?: PaymentLogFilterInput;
+  order?: Array<PaymentLogSortInput>;
+}
+
+export interface CreateBatchArgs {
+  dtos?: Array<PaymentLogDtoInput>;
+}
+
+export interface PaymentLogDtoInput {
+  uId: string;
+  status?: string;
+}
+
+export interface TrendPointDto {
+  label: string;
+  value: number;
+}
+
+export interface MemberSocialAccountDto {
+  id: number;
+  platform: string;
+}
+
+export interface PaymentLogDto {
+  id: number;
+  uId: string;
+}
+
+export interface PaymentLog {
+  id: number;
+  uId: string;
+  status: string;
+}
+
+export interface TrendPointFilterInput {
+  label?: StringOperationFilterInput | null;
+}
+
+export interface TrendPointSortInput {
+  value?: SortEnumType;
+}
+
+export interface PaymentLogFilterInput {
+  id?: LongOperationFilterInput | null;
+}
+
+export interface PaymentLogSortInput {
+  id?: SortEnumType;
+}
+
+export type PaymentLogConnection = Connection<PaymentLog, PaymentLogEdge>;
+export type PaymentLogEdge = Edge<PaymentLog>;
+
+export interface LongOperationFilterInput {
+  eq?: number;
+}
+
+export interface StringOperationFilterInput {
+  eq?: string;
+}
+
+export type SortEnumType = "ASC" | "DESC";
+`;
+    const inPath = fixturePath.replace("sample.g.ts", "inline-array.g.ts");
+    const outPath = inPath.replace(".g.ts", ".mock.g.ts");
+    const result = generate(arraySource, inPath, outPath);
+
+    it("XxxDto[] 返回 → 生成 db.query 数组查询（parts 拼装 where/order）", () => {
+      // 数组返回 + where + order 并存 → 两者均透传（不丢 order）
+      expect(result.content).toContain('return db.query("trendPointDtos", vars?.where, vars?.order) as TrendPointDto[];');
+      // 不得落 queryOne
+      expect(result.content).not.toContain('db.queryOne("trendPointDtos"');
+    });
+
+    it("Array<XxxDto> 语法 → isArrayReturn=true 且生成 db.query", () => {
+      const model = parseModel(arraySource);
+      const method = model.serviceMethods.find((m) => m.name === "socialAccounts");
+      expect(method?.isArrayReturn).toBe(true);
+      expect(result.content).toContain('return db.query("memberSocialAccountDtos") as Array<MemberSocialAccountDto>;');
+    });
+
+    it("可空数组 XxxDto[] | null → isArrayReturn=true 且表名正确（stripNullable）", () => {
+      const model = parseModel(arraySource);
+      const method = model.serviceMethods.find((m) => m.name === "nullablePoints");
+      expect(method?.isArrayReturn).toBe(true);
+      expect(method?.entityType).toBe("TrendPointDto");
+      expect(result.content).toContain('return db.query("trendPointDtos") as TrendPointDto[] | null;');
+    });
+
+    it("单实体返回 → 仍生成 db.queryOne（无回归）", () => {
+      expect(result.content).toContain('db.queryOne("paymentLogs"');
+      // 单实体不得进数组分支
+      const model = parseModel(arraySource);
+      const method = model.serviceMethods.find((m) => m.name === "paymentLog");
+      expect(method?.isArrayReturn).toBe(false);
+    });
+
+    it("Connection 返回 → 生成 nodes 包装 + pageInfo first+1 探测（不再硬编码 false）", () => {
+      expect(result.content).toContain("nodes, totalCount: rows.length");
+      expect(result.content).toContain("vars?.first + 1");
+      expect(result.content).toContain("hasNextPage");
+      expect(result.content).toContain("hasPreviousPage: Boolean(vars?.after)");
+      expect(result.content).not.toContain("hasNextPage: false");
+      const model = parseModel(arraySource);
+      const method = model.serviceMethods.find((m) => m.name === "paymentLogs");
+      expect(method?.isArrayReturn).toBe(false);
+    });
+
+    it("mutation 数组返回 + args 数组输入（createBatch.dtos，无 input 字段）→ 生成批量 insert（inputs.map）", () => {
+      // 批量 insert：逐条 db.insert 返回数组，不再落 catch-all queryOne
+      // args 无 input 字段 → 取值仅 vars?.dtos（避免 TS2339）
+      expect(result.content).toContain('const inputs = vars?.dtos ?? [] as PaymentLogDtoInput[];');
+      expect(result.content).toContain('inputs.map((d) => db.insert("paymentLogDtos"');
+      // 元素类型被 import（collectTypeNames 收集 listInputField.elementType）
+      expect(result.content).toContain('PaymentLogDtoInput');
+      expect(result.content).not.toContain('db.queryOne("paymentLogDtos"');
+      expect(result.content).not.toContain('db.query("paymentLogDtos"');
+      const model = parseModel(arraySource);
+      const method = model.serviceMethods.find((m) => m.name === "createBatch");
+      expect(method?.isArrayReturn).toBe(true);
+      expect(method?.listInputField).toEqual({ name: "dtos", elementType: "PaymentLogDtoInput" });
+    });
+
+    it("标量返回（number/boolean）→ 不再生成 queryOne as 标量，按语义分支处理", () => {
+      // count 类 → db.query(table).length
+      expect(result.content).toContain('return db.query("counts").length as number;');
+      // boolean 操作类（delete/change）→ return true
+      expect(result.content).toContain('return true as boolean;');
+      // 其余标量（myPoints）→ 读 row.value 兜底 0
+      expect(result.content).toContain('const row = db.queryOne("myPointss") as Record<string, unknown> | undefined;');
+      expect(result.content).toContain('return (row?.value ?? 0) as number;');
+      // 不得出现 queryOne as number/boolean 的危险形态
+      expect(result.content).not.toContain('db.queryOne("myPointss") as number');
+      const model = parseModel(arraySource);
+      const myPoints = model.serviceMethods.find((m) => m.name === "myPoints");
+      expect(myPoints?.isScalarReturn).toBe(true);
+    });
+  });
 });

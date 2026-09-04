@@ -208,6 +208,13 @@ function collectTypeNames(model: CodegenModel): string[] {
     if (entity && !isPrimitiveType(entity) && !entity.endsWith("Connection") && !entity.endsWith("Edge")) {
       names.add(entity);
     }
+    // v1.4.4：数组输入字段的元素类型（批量 mutation 的 inputs.map 引用，如 createBatch.dtos: PaymentLogDtoInput）
+    // 仅 mutation 数组返回收集——query 数组返回走 db.query 分支，不引用元素类型
+    if (method.isMutation && method.isArrayReturn
+      && method.listInputField?.elementType
+      && !isPrimitiveType(method.listInputField.elementType)) {
+      names.add(method.listInputField.elementType);
+    }
   }
   // DTO schema 泛型引用的类型名（factorySkeleton 的 createMockFactory<Xxx>）
   for (const name of Object.keys(model.dtoSchemas)) {
@@ -277,12 +284,7 @@ function renderHandler(method: ServiceMethod): string {
   const returnTypeName = method.unwrappedReturnType;
   const table = entityTypeToTableName(method.entityType);
 
-  const isMutation = argsTypeName?.startsWith("Create")
-    || argsTypeName?.startsWith("Update")
-    || argsTypeName?.startsWith("Delete")
-    || argsTypeName?.startsWith("Remove")
-    || argsTypeName?.startsWith("Insert")
-    || method.hasInput;
+  const isMutation = method.isMutation;
 
   if (isMutation) {
     // update 类 mutation（含 input）
@@ -299,6 +301,20 @@ function renderHandler(method: ServiceMethod): string {
     if (method.hasInput) {
       const body = `return db.insert("${table}", vars?.input) as unknown as ${returnTypeName};`;
       return tpl.handlerBlock(fieldName, argsTypeName, returnTypeName, body, " (mutation)");
+    }
+    // v1.4.4 新增：批量 insert 类 mutation（数组返回 + args 数组输入，如 createBatch.dtos）
+    if (method.isArrayReturn && method.listInputField) {
+      const { name, elementType } = method.listInputField;
+      const entity = method.entityType ?? "unknown";
+      // 取值表达式：args 含 input 字段 → vars?.input?.x ?? vars?.x；否则仅 vars?.x（避免 TS2339）
+      const inputExpr = method.hasInput
+        ? `vars?.input?.${name} ?? vars?.${name} ?? []`
+        : `vars?.${name} ?? []`;
+      const body = [
+        `const inputs = ${inputExpr} as ${elementType}[];`,
+        `return inputs.map((d) => db.insert("${table}", d as unknown as ${entity})) as unknown as ${returnTypeName};`,
+      ].join("\n    ");
+      return tpl.handlerBlock(fieldName, argsTypeName, returnTypeName, body, " (mutation, 批量)");
     }
     // delete / remove 类 mutation
     if (method.name.toLowerCase().startsWith("delete") || method.name.toLowerCase().startsWith("remove")) {
@@ -320,16 +336,63 @@ function renderHandler(method: ServiceMethod): string {
     const parts: string[] = [];
     if (method.hasWhere) parts.push("vars?.where");
     if (method.hasOrder) parts.push("vars?.order");
+
+    let body: string;
     if (method.hasForwardPagination) {
-      parts.push("{ first: vars?.first, after: vars?.after }");
+      // v1.4.4：first+1 探测 —— 传 limit+1 取数，rows.length > limit 判定 hasNextPage（解决"恰好满页"歧义）
+      parts.push(`(vars?.first === undefined ? undefined : { first: vars?.first + 1, after: vars?.after })`);
+      const args = parts.length > 0 ? ", " + parts.join(", ") : "";
+      body = [
+        `const rows = db.query("${table}"${args});`,
+        `const limit = vars?.first;`,
+        `const hasNextPage = limit !== undefined && rows.length > limit;`,
+        `const nodes = limit === undefined ? rows : rows.slice(0, limit);`,
+        `return { nodes, totalCount: rows.length, pageInfo: { hasPreviousPage: Boolean(vars?.after), hasNextPage } } as ${returnTypeName};`,
+        `// pageInfo：first+1 探测，hasNextPage 准确；totalCount 为探测条数（最多 limit+1，近似）`,
+      ].join("\n    ");
+    } else {
+      // 无分页参数的 Connection 查询 → 全量返回，pageInfo 置空（args 不含 first/after，无法探测）
+      const args = parts.length > 0 ? ", " + parts.join(", ") : "";
+      body = [
+        `const rows = db.query("${table}"${args});`,
+        `return { nodes: rows, totalCount: rows.length, pageInfo: { hasPreviousPage: false, hasNextPage: false } } as ${returnTypeName};`,
+      ].join("\n    ");
     }
-    const args = parts.length > 0 ? ", " + parts.join(", ") : "";
-    const body = [
-      `const rows = db.query("${table}"${args});`,
-      `return { nodes: rows, totalCount: rows.length, pageInfo: { hasPreviousPage: false, hasNextPage: false } } as ${returnTypeName};`,
-      `// TODO: pageInfo 游标分页需按 rows 计算，骨架先置空（Agent 可细化）`,
-    ].join("\n    ");
     return tpl.handlerBlock(fieldName, argsTypeName, returnTypeName, body, " (query)") + reversePaginationNote;
+  }
+
+  // v1.4.4 新增：数组返回 query → db.query 返回全表数组（parts 累积，where/order 并存时均透传）
+  if (method.isArrayReturn) {
+    const parts: string[] = [];
+    if (method.hasWhere) parts.push("vars?.where");
+    if (method.hasOrder) parts.push("vars?.order");
+    const args = parts.length > 0 ? ", " + parts.join(", ") : "";
+    const body = `return db.query("${table}"${args}) as ${returnTypeName};`;
+    return tpl.handlerBlock(fieldName, argsTypeName, returnTypeName, body, " (query, 数组)");
+  }
+
+  // v1.4.4 新增：标量返回（number/boolean）→ 返回语义正确值，不再 `queryOne as 标量`（运行时会返回行对象）
+  if (method.isScalarReturn) {
+    // count 类 → 表行数
+    if (method.name.toLowerCase().startsWith("count")) {
+      const body = `return db.query("${table}").length as ${returnTypeName};`;
+      return tpl.handlerBlock(fieldName, argsTypeName, returnTypeName, body, " (query, 标量-count)");
+    }
+    // boolean 操作类（delete/remove/change/softDelete/toggle 等）→ 操作成功 true
+    const opVerbs = ["delete", "remove", "change", "softdelete", "toggle", "update", "create"];
+    const isOp = opVerbs.some((v) => method.name.toLowerCase().startsWith(v));
+    if (returnTypeName === "boolean" && isOp) {
+      const body = `return true as ${returnTypeName}; // TODO: 操作结果按业务细化（mock 默认成功）`;
+      return tpl.handlerBlock(fieldName, argsTypeName, returnTypeName, body, " (mutation, 标量)");
+    }
+    // 其余标量（myPoints 等）→ 读首行 value 字段（数据驱动），兜底 0/false
+    const fallback = returnTypeName === "boolean" ? "false" : "0";
+    const body = [
+      `const row = db.queryOne("${table}") as Record<string, unknown> | undefined;`,
+      `return (row?.value ?? ${fallback}) as ${returnTypeName};`,
+      `// TODO: 标量字段名按业务细化（默认读 row.value；如 myPoints 数据可用 { value: 3200 }）`,
+    ].join("\n    ");
+    return tpl.handlerBlock(fieldName, argsTypeName, returnTypeName, body, " (query, 标量)");
   }
 
   // 单实体 query → db.queryOne（骨架假定存在；消费端可自行改判空逻辑）

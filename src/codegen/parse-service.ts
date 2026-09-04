@@ -12,6 +12,14 @@ export interface ServiceMethod {
   returnTypeText: string;
   /** 解包后的返回类型名（去掉 ChainablePromise） */
   unwrappedReturnType: string;
+  /** 返回类型是否为数组（XxxDto[] / Array<XxxDto>） */
+  isArrayReturn: boolean;
+  /** 返回类型是否为标量（number / boolean）——查询标量需提取值、操作标量返回成功标志 */
+  isScalarReturn: boolean;
+  /** 是否为 mutation（args 以 Create/Update/Delete/Remove/Insert 开头或含 input 字段） */
+  isMutation: boolean;
+  /** args 接口中的数组类型字段（如 createBatch.dtos: Array<XxxInput>），无则 undefined */
+  listInputField?: { name: string; elementType: string };
   /** 实体类型名（从 Connection 别名解包后） */
   entityType: string;
   /** 参数是否含 last/before */
@@ -53,6 +61,10 @@ export function parseServiceMethods(parsedDoc: ParsedDoc): ServiceMethod[] {
       seen.add(method.name);
 
       const unwrappedReturnType = unwrapChainablePromise(method.returnTypeText);
+      const isArrayReturn = isArrayType(unwrappedReturnType);
+      // v1.4.4：标量返回（number/boolean，非数组）——查询标量提取行值、操作标量返回成功标志
+      const normalizedReturn = stripNullable(unwrappedReturnType);
+      const isScalarReturn = !isArrayReturn && (normalizedReturn === "number" || normalizedReturn === "boolean");
       let entityType = resolveEntityType(unwrappedReturnType, typeAliasMap);
 
       // 若返回类型不是实体（如 mutation 返回 boolean），从方法名推导实体类型
@@ -90,12 +102,30 @@ export function parseServiceMethods(parsedDoc: ParsedDoc): ServiceMethod[] {
       const hasIdField = argsInterface
         ? argsInterface.properties.some((p) => p.name === "id")
         : false;
+      // 与 generate.ts renderHandler 的 isMutation 判定保持一致（单一事实源）
+      const isMutation =
+        argsTypeName?.startsWith("Create")
+        || argsTypeName?.startsWith("Update")
+        || argsTypeName?.startsWith("Delete")
+        || argsTypeName?.startsWith("Remove")
+        || argsTypeName?.startsWith("Insert")
+        || hasInput;
+      // v1.4.4：检测 args 接口中的数组类型字段（批量输入，如 createBatch.dtos: Array<XxxInput>）
+      // 仅当"数组返回 + mutation"时提取（批量 insert 场景）——query 数组返回（如 saveLotteryPrizes）
+      // 走 db.query 分支不需要 listInputField，提取会造成未使用 import（TS6196）
+      const listInputField = isArrayReturn && isMutation && argsInterface
+        ? extractListInputField(argsInterface.properties)
+        : undefined;
 
       methods.push({
         name: method.name,
         params: method.params,
         returnTypeText: method.returnTypeText,
         unwrappedReturnType,
+        isArrayReturn,
+        isScalarReturn,
+        isMutation,
+        listInputField,
         entityType,
         hasReversePagination: hasLast || hasBefore,
         hasInput,
@@ -134,20 +164,62 @@ function unwrapChainablePromise(typeText: string): string {
 }
 
 /**
+ * 剥离尾部可空联合（` | null` / ` | undefined`），如 `TrendPointDto[] | null` → `TrendPointDto[]`。
+ * 用于数组判定与实体类型解析前的规范化（v1.4.4 防御性增强）。
+ */
+function stripNullable(typeText: string): string {
+  return typeText.replace(/\s*\|\s*(null|undefined)\s*$/, "");
+}
+
+/**
+ * 判断返回类型是否为数组（`XxxDto[]` 或 `Array<XxxDto>`）。
+ * 基于解包后的类型文本字面形态判定；先剥离可空后缀。
+ * `PagedResultOfXxx` / `XxxConnection` / 联合类型（`A | B`）均不匹配 → false。
+ */
+function isArrayType(typeText: string): boolean {
+  const normalized = stripNullable(typeText);
+  return /^(Array<.+>|.+\[\])$/.test(normalized);
+}
+
+/**
+ * 从 args 接口 properties 中提取第一个数组类型字段（批量输入）。
+ * 匹配 `Array<Xxx>` / `Xxx[]` 形态，返回字段名与元素类型；无则 undefined。
+ * 例：`dtos?: Array<PaymentLogDtoInput>` → `{ name: "dtos", elementType: "PaymentLogDtoInput" }`
+ */
+function extractListInputField(properties: ParsedProperty[]): { name: string; elementType: string } | undefined {
+  for (const prop of properties) {
+    const clean = stripNullable(prop.typeText.trim());
+    // Array<Xxx> 或 Xxx[]（Xxx 为简单标识符，排除 Record<string,...> 等泛型对象）
+    const arrayMatch = clean.match(/^Array<(\w+)>$/) ?? clean.match(/^(\w+)\[\]$/);
+    if (arrayMatch) {
+      return { name: prop.name, elementType: arrayMatch[1] };
+    }
+  }
+  return undefined;
+}
+
+/**
  * 解析实体类型：
- * 1. 如果类型名是 type alias（如 `XxxConnection = Connection<Xxx, XxxEdge>`），取第一个类型参数
- * 2. 否则原样返回
+ * 1. 先剥离可空后缀（`XxxDto[] | null` → `XxxDto[]`）与数组包装（`Xxx[]` / `Array<Xxx>`），取元素类型
+ * 2. 如果类型名是 type alias（如 `XxxConnection = Connection<Xxx, XxxEdge>`），取第一个类型参数
+ * 3. 否则原样返回
  */
 function resolveEntityType(typeName: string, typeAliasMap: Map<string, string>): string {
-  const alias = typeAliasMap.get(typeName);
-  if (!alias) return typeName;
+  // 剥离可空后缀：TrendPointDto[] | null → TrendPointDto[]
+  const clean = stripNullable(typeName);
+  // 剥离数组包装：TrendPointDto[] → TrendPointDto；Array<TrendPointDto> → TrendPointDto
+  const arrayMatch = clean.match(/^(?:Array<)?(\w+)(?:>|\[\])?$/);
+  const baseName = arrayMatch ? arrayMatch[1] : clean;
+
+  const alias = typeAliasMap.get(baseName);
+  if (!alias) return baseName;
 
   // 从 Connection<Xxx, XxxEdge> 提取第一个类型参数
   const connMatch = alias.match(/^Connection<(\w+)/);
   if (connMatch) {
     return connMatch[1];
   }
-  return typeName;
+  return baseName;
 }
 
 export { entityTypeToTableName } from "./parse-doc.js";
