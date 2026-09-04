@@ -144,7 +144,7 @@ db.buildDataset(seed, { unknownTables: "warn" });
 
 | 工具 | 用法 | 说明 |
 |------|------|------|
-| `gen-mock-handlers --mock-spec` | `gen-mock-handlers -i ts-client.g.ts -o ts-client.mock.g.ts -m MOCK_SPEC.md` | 生成骨架 + 幂等更新 MOCK_SPEC 映射表 |
+| `gen-mock-handlers --mock-spec` | `gen-mock-handlers -i ts-client.g.ts -o ts-client.mock.g.ts -m MOCK_SPEC.md` | 生成骨架 + 幂等更新 MOCK_SPEC 映射表。**v1.4.4**：返回数组的 API（`XxxDto[]` / `Array<XxxDto>`）自动生成 `db.query(table)`（返回数组），不再错误生成 `db.queryOne(table)`（返回单对象）；数组 mutation（如 createBatch.dtos）生成批量 `db.insert`；Connection pageInfo 用 first+1 探测计算真实 hasNextPage；标量返回（number/boolean）按语义分支处理（count 类返回行数、boolean 操作类返回 true、查询标量读 row.value）；Connection 返回 / 单实体 / mutation 行为不变 |
 | `parseMockDataSpec(json)` | `parseMockDataSpec(readFileSync("spec.json", "utf-8"))` | 解析 MockDataSpec JSON（校验结构） |
 | `generateFromSpec(spec)` | `generateFromSpec(spec, { faker, schemas })` | 从规则生成 DatasetSeed |
 | `serializeDatasetSeed(seed)` | `serializeDatasetSeed(seed)` | 序列化 DatasetSeed 为 JSON 字符串 |
