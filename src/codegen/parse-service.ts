@@ -34,6 +34,8 @@ export interface ServiceMethod {
   hasForwardPagination: boolean;
   /** 参数是否含 id 字段 */
   hasIdField: boolean;
+  /** 嵌套 id 访问表达式（remove/delete 类：args 为 { request?: XxxReqDtoInput } 包裹，id 在嵌套 DTO 内时推导 `vars?.request?.xxxId`） */
+  nestedIdExpr?: string;
 }
 
 /**
@@ -116,6 +118,11 @@ export function parseServiceMethods(parsedDoc: ParsedDoc): ServiceMethod[] {
       const listInputField = isArrayReturn && isMutation && argsInterface
         ? extractListInputField(argsInterface.properties)
         : undefined;
+      // remove/delete 类：args 无顶层 id 时，尝试从 request/input 包裹 DTO 推导 id 字段
+      // （如 RemoveBuddy_ExecuteArgs = { request?: RemoveBuddyReqDtoInput }，其内含 buddyId）
+      const nestedIdExpr = (isMutation && !hasIdField && argsInterface)
+        ? inferNestedIdExpr(argsInterface, interfaceMap)
+        : undefined;
 
       methods.push({
         name: method.name,
@@ -133,6 +140,7 @@ export function parseServiceMethods(parsedDoc: ParsedDoc): ServiceMethod[] {
         hasOrder,
         hasForwardPagination: hasFirst || hasAfter,
         hasIdField,
+        nestedIdExpr,
       });
     }
   }
@@ -220,6 +228,40 @@ function resolveEntityType(typeName: string, typeAliasMap: Map<string, string>):
     return connMatch[1];
   }
   return baseName;
+}
+
+/**
+ * 从 args 接口推导嵌套 id 字段的访问表达式。
+ *
+ * 适用场景：remove/delete 类 mutation 的 args 为包裹结构
+ * （如 `RemoveBuddy_ExecuteArgs = { request?: RemoveBuddyReqDtoInput }`，
+ * `RemoveBuddyReqDtoInput = { buddyId: string }`），顶层无 `id` 字段，
+ * 需从 request/input 包裹的 DTO 中找出 id 类字段（`id` 或 `xxxId`/`xxxUid`）。
+ *
+ * 返回表达式如 `vars?.request?.buddyId`；找不到则 undefined（由调用方回退 `vars?.id`）。
+ */
+function inferNestedIdExpr(
+  argsInterface: { properties: ParsedProperty[] },
+  interfaceMap: Map<string, { properties: ParsedProperty[] }>,
+): string | undefined {
+  // 包裹字段名称候选：request（后端 DTO）→ input → 其他
+  const WRAPPER_CANDIDATES = ["request", "input"];
+  for (const wrap of WRAPPER_CANDIDATES) {
+    const prop = argsInterface.properties.find((p) => p.name === wrap);
+    if (!prop) continue;
+    const wrapTypeName = resolveTypeName(prop.typeText);
+    const wrapIface = interfaceMap.get(wrapTypeName);
+    if (!wrapIface) continue;
+
+    // 在包裹 DTO 中按优先级找 id 字段：精确 `id` → `xxxId` → `xxxUid`
+    const idField = wrapIface.properties.find((p) => p.name === "id")
+      ?? wrapIface.properties.find((p) => /Id$/.test(p.name) && p.name !== "isIdField")
+      ?? wrapIface.properties.find((p) => /Uid$/.test(p.name));
+    if (idField) {
+      return `vars?.${wrap}?.${idField.name}`;
+    }
+  }
+  return undefined;
 }
 
 export { entityTypeToTableName } from "./parse-doc.js";

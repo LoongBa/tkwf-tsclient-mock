@@ -287,6 +287,13 @@ function renderHandler(method: ServiceMethod): string {
   const isMutation = method.isMutation;
 
   if (isMutation) {
+    // 认证类 mutation（login/register/logout 等返回会话/注册结果）→ 返回预置数据，不走 insert
+    // 这些方法虽带 input，但语义是"换取会话/注册结果"，而非写入业务数据表
+    const AUTH_RETURN_TYPES = new Set(["LoginPayload", "RegisterResult", "ChallengeResponse"]);
+    if (AUTH_RETURN_TYPES.has(returnTypeName)) {
+      const body = `return db.queryOne("${table}") as unknown as ${returnTypeName};`;
+      return tpl.handlerBlock(fieldName, argsTypeName, returnTypeName, body, " (mutation, 认证)");
+    }
     // update 类 mutation（含 input）
     if (method.name.toLowerCase().startsWith("update") && method.hasInput) {
       const idExpr = method.hasIdField ? "vars?.id" : "vars?.input?.id";
@@ -318,7 +325,9 @@ function renderHandler(method: ServiceMethod): string {
     }
     // delete / remove 类 mutation
     if (method.name.toLowerCase().startsWith("delete") || method.name.toLowerCase().startsWith("remove")) {
-      const body = `return db.remove("${table}", vars?.id as string | number) as unknown as ${returnTypeName};`;
+      // 优先用推导的嵌套 id 表达式（request 包裹场景），回退顶层 vars?.id
+      const idExpr = method.nestedIdExpr ?? "vars?.id";
+      const body = `return db.remove("${table}", ${idExpr} as string | number) as unknown as ${returnTypeName};`;
       return tpl.handlerBlock(fieldName, argsTypeName, returnTypeName, body, " (mutation)");
     }
     // 无法归类 mutation → queryOne 兜底（返回单实体，与 result 类型一致）
