@@ -92,3 +92,44 @@ describe("parse-service", () => {
     expect(entityTypeToTableName("")).toBe("");
   });
 });
+
+describe("parse-service G16 权威 isMutation（v1.4.5）", () => {
+  const g16Path = fileURLToPath(new URL("./__fixtures__/sample-g16.g.ts", import.meta.url));
+  const g16Fixture = readFileSync(g16Path, "utf-8");
+
+  function setupG16() {
+    const doc = parseDoc(g16Fixture);
+    const methods = parseServiceMethods(doc);
+    return { doc, methods };
+  }
+
+  it("Query 根 *_Execute（Remove/Create 前缀）→ isMutation=false（权威覆盖启发式）", () => {
+    const { methods } = setupG16();
+    // removeBuddy_Execute 的 argsTypeName "RemoveBuddy_ExecuteArgs" 以 Remove 开头——启发式会误判 mutation；
+    // 权威 signal（Query const）→ query → isMutation=false（G16 根治核心）
+    expect(methods.find((m) => m.name === "removeBuddy_Execute")!.isMutation).toBe(false);
+    expect(methods.find((m) => m.name === "createTask_Execute")!.isMutation).toBe(false);
+  });
+
+  it("Mutation 根布尔操作类（无前缀无 input）→ isMutation=true（权威）", () => {
+    const { methods } = setupG16();
+    // addBuddy 的 argsTypeName "AddBuddyArgs" 不以 Create/Update/Delete/Remove/Insert 开头且无 input——
+    // 启发式会误判 query；权威 signal（Mutation const）→ mutation → isMutation=true
+    expect(methods.find((m) => m.name === "addBuddy")!.isMutation).toBe(true);
+    expect(methods.find((m) => m.name === "lockX")!.isMutation).toBe(true);
+    // loginByPassword 权威 mutation + 启发式 hasInput 双确认
+    expect(methods.find((m) => m.name === "loginByPassword")!.isMutation).toBe(true);
+  });
+
+  it("不在 Query/Mutation const → 回退启发式（向后兼容）", () => {
+    const { methods } = setupG16();
+    // helperMethod 不在 Query/Mutation const——回退启发式（HelperArgs 无前缀无 input → query）
+    expect(methods.find((m) => m.name === "helperMethod")!.isMutation).toBe(false);
+  });
+
+  it("Query 根名字含 Mutation（isThereMutation）→ isMutation=false（反混淆，Oracle S4）", () => {
+    const { methods } = setupG16();
+    // isThereMutation 名字含 "Mutation" 但不代表在 mutation 根——权威 signal（Query const）→ query
+    expect(methods.find((m) => m.name === "isThereMutation")!.isMutation).toBe(false);
+  });
+});

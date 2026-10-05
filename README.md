@@ -635,7 +635,7 @@ const spec = loadMockDataSpec("mock-data-spec.json");
 ## 未来规划（版本路线图）
 
 > 每个版本独立走：开发方案 → 审核 → 开发 → 审核报告 → 提交（见 `docs/迭代开发过程/V{主版本}/`）。
-> 当前实现 = v1.4.4 内容。
+> 当前实现 = v1.4.5 内容。
 > **历史版本说明**：旧 v1.3.0–v1.9.0 为历史开发 tag（未独立发布，已并入 v1.2.2）；当前 v1.3.0 为全新发布，内容为 Mock Agent 支撑。
 
 | 版本 | 内容 | 说明 |
@@ -649,7 +649,8 @@ const spec = loadMockDataSpec("mock-data-spec.json");
 | **v1.4.1** | **场景化生成 + computed 管线修正**：`generateFromSpec(spec, { scenario })` 场景覆盖 count + computed 移至 relations 之后（可引用 FK 字段）+ parse 场景实体名校验 | ✅ |
 | **v1.4.2** | **接收方导入工作流全套支持**：`buildDataset(seed, { unknownTables })` 未知表名检测（warn/error/ignore）+ skill Step 5 接收方导入（DatasetSeed / MockDataSpec / MOCK_SPEC.md 三路径）+ 共享与移植指引 | ✅ |
 | **v1.4.3** | **gen-seed CLI + session handlers 补齐 + importDatasetSeed 透传**：`npx gen-seed --spec mock-data-spec.json` 一键导出 seed.json + `defaultSessionHandlers` 补 loginBySms/ping/registerSecure/loginByQrCode + 修复 loginByPassword/loginByContext 补 success + importDatasetSeed 透传 unknownTables | ✅ |
-| **v1.4.4** | **数组返回 handler 生成修复 + 遗留收尾**：`gen-mock-handlers` 识别返回数组的 API（`XxxDto[]` / `Array<XxxDto>`），生成 `db.query(table)` 而非错误的 `db.queryOne(table)`；where/order 用 parts 累积拼装（并存均透传）；数组 mutation（createBatch）生成批量 `db.insert`；可空数组 `Xxx[] \| null` 判定；Connection pageInfo 用 first+1 探测计算真实 hasNextPage；标量返回（number/boolean）按语义分支处理（count 类返回行数、boolean 操作类返回 true、查询标量读 row.value）；**remove/delete 支持嵌套 request 包裹 id**（如 `RemoveBuddy_ExecuteArgs.request.buddyId`，修 `vars?.id` 类型错误）；**认证类 mutation 防 insert 回归**（LoginPayload/RegisterResult/ChallengeResponse 返回改生成 queryOne 预置数据） | ✅ 当前版本 |
+| **v1.4.4** | **数组返回 handler 生成修复 + 遗留收尾**：`gen-mock-handlers` 识别返回数组的 API（`XxxDto[]` / `Array<XxxDto>`），生成 `db.query(table)` 而非错误的 `db.queryOne(table)`；where/order 用 parts 累积拼装（并存均透传）；数组 mutation（createBatch）生成批量 `db.insert`；可空数组 `Xxx[] \| null` 判定；Connection pageInfo 用 first+1 探测计算真实 hasNextPage；标量返回（number/boolean）按语义分支处理（count 类返回行数、boolean 操作类返回 true、查询标量读 row.value）；**remove/delete 支持嵌套 request 包裹 id**（如 `RemoveBuddy_ExecuteArgs.request.buddyId`，修 `vars?.id` 类型错误）；**认证类 mutation 防 insert 回归**（LoginPayload/RegisterResult/ChallengeResponse 返回改生成 queryOne 预置数据） | ✅ |
+| **v1.4.5** | **handler-kind 权威化（G16 对称根治）**：`isMutation` 改由 `parsedDoc.fields`（Query/Mutation const，schema 权威——对齐主包 operationKinds 同源数据）判定，未覆盖字段回退启发式——`removeBuddy_Execute`/`createTask_Execute`（Query 根，Remove/Create 前缀）不再生成破坏性 `db.remove`/`db.insert`（G16 镜像：主包 SDK 误发 mutation 400、mock 误生成写 handler）；**mutation 标量返回补操作成功分支**（`addBuddy`/`lockX`/`unlockX`/`resetX` 等 Mutation 根布尔操作类 → `return true`，不再落 catch-all queryOne 幻影表；delete/remove 前缀标量 mutation 保留实际 `db.remove` 写语义）；**动词表统一为共享常量**（`src/codegen/verbs.ts`：`DERIVE_ENTITY_VERBS`/`OP_SUCCESS_VERBS`，补 add/lock/unlock/reset/save/upsert，消除双文件漂移） | ✅ 当前版本 |
 | ~~历史 tag~~ | v1.3.0–v1.9.0 旧历史开发 tag（录制回放/zod/查询增强/关联过滤/双向同步/HTTP server/工厂 DSL） | 已并入 v1.2.2 |
 
 主包 `@tkwf/tsclient` v1.1.0：`DomainHostClientOptions.transport` 注入点（另一仓库，独立迭代）。

@@ -2,6 +2,7 @@ import * as path from "node:path";
 import type { ParsedDoc } from "./parse-doc.js";
 import { parseDoc, entityTypeToTableName } from "./parse-doc.js";
 import { parseServiceMethods, type ServiceMethod } from "./parse-service.js";
+import { OP_SUCCESS_VERBS } from "./verbs.js";
 import { parseDtoSchemas, extractEnumFieldNames, inferDtoRelations, type DtoSchemaMap } from "./parse-dto.js";
 import * as tpl from "./templates.js";
 
@@ -330,7 +331,21 @@ function renderHandler(method: ServiceMethod): string {
       const body = `return db.remove("${table}", ${idExpr} as string | number) as unknown as ${returnTypeName};`;
       return tpl.handlerBlock(fieldName, argsTypeName, returnTypeName, body, " (mutation)");
     }
-    // 无法归类 mutation → queryOne 兜底（返回单实体，与 result 类型一致）
+    // v1.4.5：mutation + 标量返回 → 操作成功标志（替换原 catch-all queryOne 幻影表）
+    // 位置：delete/remove 细分之后、catch-all queryOne 之前（Oracle M1）——标量 delete/remove（如
+    // deletePaymentLog）保留实际写语义（先经 delete 细分生成 db.remove）；addBuddy/lockX 等无 input
+    // 无 delete/remove 前缀的布尔操作类才落此分支
+    if (method.isScalarReturn) {
+      const isOp = OP_SUCCESS_VERBS.some((v) => method.name.toLowerCase().startsWith(v));
+      if (returnTypeName === "boolean" && isOp) {
+        const body = `return true as ${returnTypeName}; // TODO: 操作结果按业务细化（mock 默认成功）`;
+        return tpl.handlerBlock(fieldName, argsTypeName, returnTypeName, body, " (mutation, 标量)");
+      }
+      const fallback = returnTypeName === "boolean" ? "false" : "0";
+      const body = `return ${fallback} as ${returnTypeName}; // TODO: 标量值按业务细化（mock 默认值）`;
+      return tpl.handlerBlock(fieldName, argsTypeName, returnTypeName, body, " (mutation, 标量)");
+    }
+    // 无法归类 mutation → queryOne 兜底（v1.4.5：标量返回已不可达，仅服务于非标量无归属 mutation）
     const body = `return db.queryOne("${table}") as unknown as ${returnTypeName};`;
     return tpl.handlerBlock(fieldName, argsTypeName, returnTypeName, body, " (mutation)");
   }
@@ -388,8 +403,8 @@ function renderHandler(method: ServiceMethod): string {
       return tpl.handlerBlock(fieldName, argsTypeName, returnTypeName, body, " (query, 标量-count)");
     }
     // boolean 操作类（delete/remove/change/softDelete/toggle 等）→ 操作成功 true
-    const opVerbs = ["delete", "remove", "change", "softdelete", "toggle", "update", "create"];
-    const isOp = opVerbs.some((v) => method.name.toLowerCase().startsWith(v));
+    // v1.4.5：动词表统一 import OP_SUCCESS_VERBS（单一事实源，补 add/lock/unlock/reset/save/upsert）
+    const isOp = OP_SUCCESS_VERBS.some((v) => method.name.toLowerCase().startsWith(v));
     if (returnTypeName === "boolean" && isOp) {
       const body = `return true as ${returnTypeName}; // TODO: 操作结果按业务细化（mock 默认成功）`;
       return tpl.handlerBlock(fieldName, argsTypeName, returnTypeName, body, " (mutation, 标量)");

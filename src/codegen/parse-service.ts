@@ -1,4 +1,5 @@
 import type { ParsedDoc, ParsedProperty } from "./parse-doc.js";
+import { DERIVE_ENTITY_VERBS } from "./verbs.js";
 
 /**
  * 解析后的 Service 方法信息。
@@ -46,6 +47,8 @@ export interface ServiceMethod {
  * 4. 解析 XxxConnection 别名 → 实体类型
  */
 export function parseServiceMethods(parsedDoc: ParsedDoc): ServiceMethod[] {
+  // v1.4.5：权威 query/mutation 分类（Query/Mutation const，schema 权威——对齐 SDK operationKinds 同源数据）
+  const fieldTypeMap = new Map(parsedDoc.fields.map((f) => [f.name, f.type] as const));
   const typeAliasMap = new Map(
     parsedDoc.typeAliases.map((a) => [a.name, a.typeText]),
   );
@@ -104,14 +107,20 @@ export function parseServiceMethods(parsedDoc: ParsedDoc): ServiceMethod[] {
       const hasIdField = argsInterface
         ? argsInterface.properties.some((p) => p.name === "id")
         : false;
-      // 与 generate.ts renderHandler 的 isMutation 判定保持一致（单一事实源）
-      const isMutation =
-        argsTypeName?.startsWith("Create")
-        || argsTypeName?.startsWith("Update")
-        || argsTypeName?.startsWith("Delete")
-        || argsTypeName?.startsWith("Remove")
-        || argsTypeName?.startsWith("Insert")
-        || hasInput;
+      // v1.4.5：isMutation 由 parsedDoc.fields 权威判定（G16 根治，v1.4.5）；未覆盖字段回退启发式
+      // 权威信号优先（P2 唯一权威源）：显式 'mutation' → true；显式 'query' → false（G16 根治——
+      // 即使 args 前缀像 mutation，Query 根方法也不得生成破坏性写）；
+      // 字段未在 Query/Mutation const（罕见）→ 回退启发式
+      const kind = fieldTypeMap.get(method.name); // 'query' | 'mutation' | undefined
+      const isMutation = kind === "mutation"
+        || (kind === undefined && (
+          argsTypeName?.startsWith("Create")
+          || argsTypeName?.startsWith("Update")
+          || argsTypeName?.startsWith("Delete")
+          || argsTypeName?.startsWith("Remove")
+          || argsTypeName?.startsWith("Insert")
+          || hasInput
+        ));
       // v1.4.4：检测 args 接口中的数组类型字段（批量输入，如 createBatch.dtos: Array<XxxInput>）
       // 仅当"数组返回 + mutation"时提取（批量 insert 场景）——query 数组返回（如 saveLotteryPrizes）
       // 走 db.query 分支不需要 listInputField，提取会造成未使用 import（TS6196）
@@ -277,8 +286,7 @@ function isPrimitiveType(typeName: string): boolean {
  * 例如 deletePaymentLog → PaymentLog，createOrder → Order。
  */
 function deriveEntityFromMethodName(methodName: string): string {
-  const verbs = ["create", "update", "delete", "remove", "insert", "save", "upsert"];
-  for (const verb of verbs) {
+  for (const verb of DERIVE_ENTITY_VERBS) {
     if (methodName.toLowerCase().startsWith(verb) && methodName.length > verb.length) {
       const rest = methodName.slice(verb.length);
       // 首字母大写，得到实体类型名

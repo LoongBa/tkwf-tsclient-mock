@@ -477,4 +477,56 @@ export type SortEnumType = "ASC" | "DESC";
       expect(myPoints?.isScalarReturn).toBe(true);
     });
   });
+
+  describe("handler-kind 权威化（v1.4.5，G16 对称根治）", () => {
+    const g16Path = fileURLToPath(new URL("./__fixtures__/sample-g16.g.ts", import.meta.url));
+    const g16Source = readFileSync(g16Path, "utf-8");
+    const outPath = g16Path.replace(".g.ts", ".mock.g.ts");
+    const result = generate(g16Source, g16Path, outPath);
+
+    it("removeBuddy_Execute（Query 根，Remove 前缀）→ query 标量 return true，不再 db.remove", () => {
+      // G16 对称核心：Query 根方法权威 query → query 标量分支（OP_SUCCESS_VERBS 含 remove → return true）
+      expect(result.content).toContain("removeBuddy_Execute:");
+      expect(result.content).toContain("return true as boolean;");
+      // 不得生成破坏性写（启发式时代的 db.remove 幻影表）
+      expect(result.content).not.toContain('db.remove("buddy_Execute"');
+      expect(result.content).not.toContain('db.remove("removeBuddyExecute"');
+    });
+
+    it("createTask_Execute（Query 根，Create 前缀）→ query 单实体分支，不再落幻影表 queryOne", () => {
+      // Oracle M3 + C1：G16 对称另一半——Create 前缀也不得误生成 mutation 写；
+      // 负断言守卫实际 pre-fix 缺陷（启发式误判 mutation → catch-all db.queryOne("task_Execute…") 幻影表），
+      // 而非 db.insert（createTask_Execute 的 args 为 request 非 input，insert 分支 pre-fix 亦不可达）
+      expect(result.content).toContain('db.queryOne("taskDtos"');
+      expect(result.content).not.toContain('db.queryOne("task_Execute');
+    });
+
+    it("addBuddy/lockX（Mutation 根，布尔操作类）→ mutation 标量 return true，不落 catch-all 幻影表", () => {
+      expect(result.content).toContain("addBuddy:");
+      expect(result.content).toContain("lockX:");
+      expect(result.content).toContain("return true as boolean;");
+      // Oracle S3：不得出现整名大写幻影表
+      expect(result.content).not.toContain('db.queryOne("addBuddys"');
+      expect(result.content).not.toContain('db.queryOne("lockXs"');
+    });
+
+    it("loginByPassword（认证类 mutation）→ queryOne 预置数据（行为不变）", () => {
+      expect(result.content).toContain('db.queryOne("loginPayloads"');
+    });
+
+    it("helperMethod（不在 Query/Mutation const）→ 回退启发式 query 标量兜底（向后兼容）", () => {
+      // Oracle S2：未覆盖字段回退启发式——helperMethod 判 query → 标量兜底读 row.value
+      expect(result.content).toContain("helperMethod:");
+      expect(result.content).toContain('return (row?.value ?? false) as boolean;');
+    });
+
+    it("MOCK_SPEC 一致性：removeBuddy_Execute type=query 且 handler 为 query 分支（Oracle C3 双断言）", () => {
+      const specResult = generate(g16Source, g16Path, outPath, { mockSpecPath: "mock-spec.md" });
+      // 断言 1：MOCK_SPEC 映射表 type=query（权威 fieldTypeMap）
+      expect(specResult.mockSpecContent).toContain("| `removeBuddy_Execute` | Query |");
+      // 断言 2：handler 为 query 分支（标量 return true，非 db.remove）——已在首用例断言，此处再锁一致性
+      expect(specResult.content).toContain("return true as boolean;");
+      expect(specResult.content).not.toContain('db.remove("buddy_Execute"');
+    });
+  });
 });
