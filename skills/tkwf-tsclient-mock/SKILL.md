@@ -1,4 +1,9 @@
-﻿# tkwf-tsclient-mock Skill
+---
+name: tkwf-tsclient-mock
+description: 为消费项目生成和填充 mock 数据，使前端在无后端时也能运行。触发场景：新增/修改 mock 数据填充、配置 MockTransport 场景切换、生成 MockDataSpec JSON 规则。必传参数 {App}=消费项目名（如 DMP-Lite）、{Domain}=业务域名。核心纪律：表名必须与 ts-client.mock.g.ts 对齐，initialData 走 MOCK_SPEC.md §2 数据策略，scenarioOverrides 覆盖错误态/空数据，禁止手改生成文件（*.g.ts）。
+---
+
+# tkwf-tsclient-mock — mock 数据生成与填充
 
 > **维护位置**：`_TKWF/docs/AC-Kit/skills/tkwf-tsclient-mock/` — 修改 skill 时应同步更新 AC-Kit 副本。
 > 本副本随 npm 包发布（`package.json` 的 `files` 字段包含 `skills` 目录）。
@@ -6,6 +11,8 @@
 > 为消费项目生成和填充 mock 数据，使前端在无后端时也能运行。
 > 输入：`ts-client.g.ts` + `ts-client.mock.g.ts` 骨架 + 领域文档；输出：`MockDataSpec JSON` + 自动生成的数据。
 > 依赖 `@tkwf/tsclient-mock`（gen-mock-handlers / createMockFactory / MockTransport / generateFromSpec）。
+>
+> **V1.0.12（SDK 外部 IdP 登录）影响**：SDK `Transport` 接口新增**可选能力方法** `loginByExternal?`/`refreshToken?`（P3 能力即注册，null 即不支持）——**MockTransport 未实现**，mock 环境下 `Guest.loginByExternal()`/`User.refreshJwt()` 会抛 `EXTERNAL_LOGIN_FAILED`（SDK 守卫），即**外部 IdP 登录不参与 mock**（属真实 REST 通道语义，需真实认证中心）。`Operation` 新增可选 `bearerToken` 字段——mock `execute()`/`executeRawGraphQL()` 签名可忽略（结构兼容）。
 
 ## 适用场景
 
@@ -144,7 +151,7 @@ db.buildDataset(seed, { unknownTables: "warn" });
 
 | 工具 | 用法 | 说明 |
 |------|------|------|
-| `gen-mock-handlers --mock-spec` | `gen-mock-handlers -i ts-client.g.ts -o ts-client.mock.g.ts -m MOCK_SPEC.md` | 生成骨架 + 幂等更新 MOCK_SPEC 映射表。**v1.4.4**：返回数组的 API（`XxxDto[]` / `Array<XxxDto>`）自动生成 `db.query(table)`（返回数组），不再错误生成 `db.queryOne(table)`（返回单对象）；数组 mutation（如 createBatch.dtos）生成批量 `db.insert`；Connection pageInfo 用 first+1 探测计算真实 hasNextPage；标量返回（number/boolean）按语义分支处理（count 类返回行数、boolean 操作类返回 true、查询标量读 row.value）；Connection 返回 / 单实体 / mutation 行为不变 |
+| `gen-mock-handlers --mock-spec` | `gen-mock-handlers -i ts-client.g.ts -o ts-client.mock.g.ts -m MOCK_SPEC.md` | 生成骨架 + 幂等更新 MOCK_SPEC 映射表。**v1.4.4**：返回数组的 API（`XxxDto[]` / `Array<XxxDto>`）自动生成 `db.query(table)`（返回数组），不再错误生成 `db.queryOne(table)`（返回单对象）；数组 mutation（如 createBatch.dtos）生成批量 `db.insert`；Connection pageInfo 用 first+1 探测计算真实 hasNextPage；标量返回（number/boolean）按语义分支处理（count 类返回行数、boolean 操作类返回 true、查询标量读 row.value）；Connection 返回 / 单实体 / mutation 行为不变。**v1.4.5（handler-kind 权威化，G16 对称根治）**：`isMutation` 改由 `ts-client.g.ts` 的 Query/Mutation const（`parsedDoc.fields`，schema 权威——与主包 SDK v1.0.11 `operationKinds` 同源）判定，不再用 args 类型名前缀启发式——Query 根 `*_Execute` 方法（如 `removeBuddy_Execute`/`createTask_Execute`）不再误生成破坏性 `db.remove`/`db.insert`；Mutation 根布尔操作类（`addBuddy`/`lockX`/`unlockX`/`resetX`）生成 `return true`（不再落 catch-all queryOne 幻影表，delete/remove 前缀保留实际写语义）；动词表统一为共享常量（`verbs.ts`） |
 | `parseMockDataSpec(json)` | `parseMockDataSpec(readFileSync("spec.json", "utf-8"))` | 解析 MockDataSpec JSON（校验结构） |
 | `generateFromSpec(spec)` | `generateFromSpec(spec, { faker, schemas })` | 从规则生成 DatasetSeed |
 | `serializeDatasetSeed(seed)` | `serializeDatasetSeed(seed)` | 序列化 DatasetSeed 为 JSON 字符串 |
@@ -214,6 +221,15 @@ success userName displayName sessionKey accessToken refreshToken expiresAt devic
 - `userName` / `displayName` 缺失 → 登录后为 null（🟡）
 
 **最简单的规避**：用 `new MockTransport({ ...defaultSessionHandlers, ...handlers })`——`defaultSessionHandlers` 已返回完整平铺结构（`success: true` + `sessionKey: "mock-session"`），无需手填登录数据。
+
+### 外部 IdP 登录（loginByExternal）不在 mock 范围（V1.0.12）
+
+SDK v1.0.12 的 `Tkwf.Guest.loginByExternal()` / `Tkwf.User.refreshJwt()` 走**专用 REST 能力通道**（`Transport.loginByExternal?`/`refreshToken?`，仅 `RestTransport` 实现）。**MockTransport 未实现这两个可选能力方法**（P3 null = 不支持）：
+
+- mock 环境下调用 `loginByExternal()` → SDK 抛 `EXTERNAL_LOGIN_FAILED`（"requires a REST channel"）——**这是预期行为**，不是 mock 缺陷
+- 外部 IdP 登录是真实认证中心（AuthCenter + Federation）语义，mock 无法替代（涉及微信 OAuth 302 / 服务端 SealedTicket 签发链）
+- 消费端开发外部 IdP 登录流程时：登录发起/回调解析可用真后端联调；页面其余部分仍可走 mock（登录后 mock sessionKey 会话照常工作）
+- 如 mock 包未来要支持外部 IdP 登录 mock，需在 MockTransport 实现 `loginByExternal?`（返回 `{ accessToken, refreshToken, tokenType, expiresIn }` 平铺结构）并登记到本 skill
 
 ### ref 策略 vs belongsTo 关系：何时用哪个
 
