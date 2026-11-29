@@ -28,6 +28,9 @@ jobs:
           node-version: 22
           # 不设 registry-url：setup-node 注入的 NODE_AUTH_TOKEN 会压制 OIDC 认证导致 E404
 
+      - name: Upgrade npm for Trusted Publishing
+        run: npm install -g npm@latest
+
       - name: Install tsclient dependency
         run: npm ci
         working-directory: tkwf-tsclient
