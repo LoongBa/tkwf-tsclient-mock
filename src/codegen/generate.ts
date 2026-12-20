@@ -363,15 +363,18 @@ function renderHandler(method: ServiceMethod): string {
 
     let body: string;
     if (method.hasForwardPagination) {
-      // v1.4.4：first+1 探测 —— 传 limit+1 取数，rows.length > limit 判定 hasNextPage（解决"恰好满页"歧义）
-      parts.push(`(vars?.first === undefined ? undefined : { first: vars?.first + 1, after: vars?.after })`);
-      const args = parts.length > 0 ? ", " + parts.join(", ") : "";
+      // v1.4.7（v4.10.169 S1 审核修复）：GraphQL 可空参数（first?: number | null）归一化后再参与算术/slice，
+      // 生成物必须在新 emitter 的两层可空性下通过 tsc（null 与 undefined 均视为未传）。
+      const paginationPart = "(limit === undefined ? undefined : { first: limit + 1, after })";
+      const allParts = [...parts, paginationPart];
+      const args = allParts.length > 0 ? ", " + allParts.join(", ") : "";
       body = [
+        `const limit = vars?.first ?? undefined;`,
+        `const after = vars?.after ?? undefined;`,
         `const rows = db.query("${table}"${args});`,
-        `const limit = vars?.first;`,
         `const hasNextPage = limit !== undefined && rows.length > limit;`,
         `const nodes = limit === undefined ? rows : rows.slice(0, limit);`,
-        `return { nodes, totalCount: rows.length, pageInfo: { hasPreviousPage: Boolean(vars?.after), hasNextPage } } as ${returnTypeName};`,
+        `return { nodes, totalCount: rows.length, pageInfo: { hasPreviousPage: Boolean(after), hasNextPage } } as ${returnTypeName};`,
         `// pageInfo：first+1 探测，hasNextPage 准确；totalCount 为探测条数（最多 limit+1，近似）`,
       ].join("\n    ");
     } else {

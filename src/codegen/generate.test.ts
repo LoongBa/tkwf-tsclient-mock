@@ -438,13 +438,30 @@ export type SortEnumType = "ASC" | "DESC";
 
     it("Connection 返回 → 生成 nodes 包装 + pageInfo first+1 探测（不再硬编码 false）", () => {
       expect(result.content).toContain("nodes, totalCount: rows.length");
-      expect(result.content).toContain("vars?.first + 1");
+      expect(result.content).toContain("const limit = vars?.first ?? undefined;");
+      expect(result.content).toContain("const after = vars?.after ?? undefined;");
+      expect(result.content).toContain("first: limit + 1, after");
       expect(result.content).toContain("hasNextPage");
-      expect(result.content).toContain("hasPreviousPage: Boolean(vars?.after)");
+      expect(result.content).toContain("hasPreviousPage: Boolean(after)");
       expect(result.content).not.toContain("hasNextPage: false");
       const model = parseModel(arraySource);
       const method = model.serviceMethods.find((m) => m.name === "paymentLogs");
       expect(method?.isArrayReturn).toBe(false);
+    });
+
+    it("Connection 返回 + 新 emitter 可空参数（first?: number | null）→ null 归一化，不产生 TS18047/TS2345", () => {
+      const nullableSource = arraySource
+        .replace("first?: number;\n  after?: string;", "first?: number | null;\n  after?: string | null;")
+        .replace("where?: PaymentLogFilterInput;", "where?: PaymentLogFilterInput | null;")
+        .replace("order?: Array<PaymentLogSortInput>;", "order?: Array<PaymentLogSortInput> | null;");
+      const nullablePath = fixturePath.replace("sample.g.ts", "sample-nullable.g.ts");
+      const nullableResult = generate(nullableSource, nullablePath, nullablePath.replace(".g.ts", ".mock.g.ts"));
+      expect(nullableResult.content).toContain("const limit = vars?.first ?? undefined;");
+      expect(nullableResult.content).toContain("const after = vars?.after ?? undefined;");
+      expect(nullableResult.content).toContain("first: limit + 1, after");
+      // 不得再把可选可空 number 直接参与算术 / slice，也不得把 null 当作已传 after
+      expect(nullableResult.content).not.toContain("vars?.first + 1");
+      expect(nullableResult.content).not.toContain("Boolean(vars?.after)");
     });
 
     it("mutation 数组返回 + args 数组输入（createBatch.dtos，无 input 字段）→ 生成批量 insert（inputs.map）", () => {
