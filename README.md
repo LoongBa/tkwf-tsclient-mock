@@ -1,4 +1,6 @@
-﻿# @tkwf/tsclient-mock
+# @tkwf/tsclient-mock
+
+> **v4.10.173**: `1.5.0` — 对齐 `@tkwf/tsclient` 1.4.0：`Transport.executeRawGraphQL(query, sessionKey?, bearerToken?, options?: TkwfCallOptions)`（原位置 signal 删除）、`execute`/`RequestContext` 新字段（`timeoutMs`/`tenantId`/`idempotencyKey` 透传）。
 
 **类型驱动的 mock 运行时**——为 [@tkwf/tsclient](https://github.com/LoongBa/tkwf-tsclient) 提供 Transport 层注入的 mock 能力，让原型、demo、单测在**后端未实现时也能真实运行**。
 
