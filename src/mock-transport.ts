@@ -1,4 +1,4 @@
-import type { Transport } from "@tkwf/tsclient";
+import type { TkwfCallOptions, Transport } from "@tkwf/tsclient";
 
 /** 单个 field 的注入配置 */
 export interface FieldOption {
@@ -83,8 +83,12 @@ export class MockTransport implements Transport {
     variables?: Record<string, unknown>;
     variableTypes?: Record<string, string>;
     sessionKey?: string;
+    bearerToken?: string;
     signal?: AbortSignal;
     selection?: string;
+    timeoutMs?: number;
+    tenantId?: number | string | null;
+    idempotencyKey?: string;
   }): Promise<T> {
     const { field, variables, sessionKey, signal } = op;
 
@@ -147,14 +151,27 @@ export class MockTransport implements Transport {
     }
   }
 
-  async executeRawGraphQL<T>(query: string, sessionKey?: string, signal?: AbortSignal): Promise<T> {
+  async executeRawGraphQL<T>(
+    query: string,
+    sessionKey?: string,
+    _bearerToken?: string,
+    options?: TkwfCallOptions,
+  ): Promise<T> {
     // 从 query 字符串提取 field 名（首个顶层标识符）
     // 例如: `query { paymentLog(...) }` → `paymentLog`
     const field = this.extractField(query);
     if (!field) {
       throw new Error(`Mock: unable to extract field from raw query`);
     }
-    return this.execute<T>({ field, type: "query", sessionKey, signal });
+    return this.execute<T>({
+      field,
+      type: "query",
+      sessionKey,
+      ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+      ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      ...(options?.tenantId !== undefined ? { tenantId: options.tenantId } : {}),
+      ...(options?.idempotencyKey !== undefined ? { idempotencyKey: options.idempotencyKey } : {}),
+    });
   }
 
   private extractField(query: string): string | null {

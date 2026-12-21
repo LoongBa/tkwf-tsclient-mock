@@ -387,8 +387,12 @@ export function createRecordingTransport(
       variables?: Record<string, unknown>;
       variableTypes?: Record<string, string>;
       sessionKey?: string;
+      bearerToken?: string;
       signal?: AbortSignal;
       selection?: string;
+      timeoutMs?: number;
+      tenantId?: number | string | null;
+      idempotencyKey?: string;
     }): Promise<T> {
       if (abortSignal?.aborted) {
         throw new Error("Mock: operation aborted");
@@ -444,7 +448,12 @@ export function createRecordingTransport(
       }
     },
 
-    async executeRawGraphQL<T>(query: string, _sessionKey?: string, _signal?: AbortSignal): Promise<T> {
+    async executeRawGraphQL<T>(
+      query: string,
+      _sessionKey?: string,
+      _bearerToken?: string,
+      _options?: import("@tkwf/tsclient").TkwfCallOptions,
+    ): Promise<T> {
       if (abortSignal?.aborted) {
         throw new Error("Mock: operation aborted");
       }
@@ -463,7 +472,7 @@ export function createRecordingTransport(
         case "record": {
           const startTime = performance.now();
           try {
-            const result = await transport.executeRawGraphQL<T>(query, _sessionKey, _signal);
+            const result = await transport.executeRawGraphQL<T>(query, _sessionKey, _bearerToken, _options);
             const durationMs = Math.round(performance.now() - startTime);
             await (store.record({
               field,
@@ -492,7 +501,7 @@ export function createRecordingTransport(
         }
 
         case "passthrough":
-          return transport.executeRawGraphQL<T>(query, _sessionKey, _signal);
+          return transport.executeRawGraphQL<T>(query, _sessionKey, _bearerToken, _options);
       }
     },
   };
