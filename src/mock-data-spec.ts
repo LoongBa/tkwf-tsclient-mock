@@ -34,7 +34,7 @@ export interface MockEntitySpec {
 }
 
 export interface MockFieldRule {
-  kind: "string" | "number" | "boolean" | "date" | "enum";
+  kind: "string" | "number" | "decimal" | "boolean" | "date" | "enum";
   strategy: string;
   distribution?: "uniform" | "weighted" | "gaussian" | "cyclic";
   weights?: number[];
@@ -80,9 +80,24 @@ export interface MockValidation {
 
 // ── 常量 ──
 
-const FIELD_KINDS = ["string", "number", "boolean", "date", "enum"] as const;
+const FIELD_KINDS = ["string", "number", "decimal", "boolean", "date", "enum"] as const;
 const DISTRIBUTIONS = ["uniform", "weighted", "gaussian", "cyclic"] as const;
 const ARITHMETIC_OPS = ["add", "subtract", "multiply", "divide"] as const;
+
+/** v4.10.181+ (MockDataSpec 对称): schema allOf 的已知 strategy kind 约束（C# validator 同源；未知/遗留 strategy 仍按 kind 分派，登记边界）。 */
+const STRATEGY_KINDS: Record<string, readonly string[]> = {
+  dateRange: ["date"],
+  range: ["number", "decimal"],
+  sequence: ["number", "decimal"],
+  increment: ["number", "decimal"],
+  sequential: ["number", "decimal"],
+  enum: ["enum"],
+  faker: ["string"],
+  pattern: ["string"],
+  uuid: ["string"],
+  ref: ["string", "number"],
+  computed: ["string", "number"],
+};
 
 // ── parseMockDataSpec ──
 
@@ -185,10 +200,27 @@ function validateFieldRule(entityName: string, fieldName: string, fieldRaw: unkn
   const rule = fieldRaw as Record<string, unknown>;
   const kind = rule.kind;
   if (typeof kind !== "string" || !FIELD_KINDS.includes(kind as (typeof FIELD_KINDS)[number])) {
-    throw new Error(`[tsclient-mock] parseMockDataSpec: 实体 "${entityName}" 字段 "${fieldName}" 缺少合法 kind（string|number|boolean|date|enum）。`);
+    throw new Error(`[tsclient-mock] parseMockDataSpec: 实体 "${entityName}" 字段 "${fieldName}" 缺少合法 kind（string|number|decimal|boolean|date|enum）。`);
   }
   if (typeof rule.strategy !== "string") {
     throw new Error(`[tsclient-mock] parseMockDataSpec: 实体 "${entityName}" 字段 "${fieldName}" 缺少 strategy（字符串）。`);
+  }
+  const expectedKinds = Object.prototype.hasOwnProperty.call(STRATEGY_KINDS, rule.strategy)
+    ? STRATEGY_KINDS[rule.strategy]
+    : undefined;
+  if (rule.kind === "decimal" && expectedKinds !== undefined && !expectedKinds.includes(rule.kind)) {
+    throw new Error(
+      `[tsclient-mock] parseMockDataSpec: 实体 "${entityName}" 字段 "${fieldName}" 使用 strategy=${rule.strategy} 时 kind 必须为 ${expectedKinds.join("|")}。`,
+    );
+  }
+  if (rule.kind === "decimal" && rule.strategy === "range") {
+    for (const [bound, boundValue] of [["min", rule.min], ["max", rule.max]] as const) {
+      if (boundValue !== undefined && (typeof boundValue !== "number" || !Number.isInteger(boundValue) || !Number.isSafeInteger(boundValue) || boundValue < -2147483648 || boundValue > 2147483647)) {
+        throw new Error(
+          `[tsclient-mock] parseMockDataSpec: 实体 "${entityName}" 字段 "${fieldName}" 的 ${bound} 必须是 int32 范围内的整数（kind=decimal strategy=range）。`,
+        );
+      }
+    }
   }
   if (rule.distribution !== undefined) {
     const distribution = rule.distribution;
@@ -358,7 +390,8 @@ function buildFieldResolver(
 
   // 1. 固定值（strategy: "fixed" 或显式 value）
   if (rule.value !== undefined || rule.strategy === "fixed") {
-    return () => rule.value;
+    const fixed = decimalStringIfNeeded(rule, rule.value);
+    return () => fixed;
   }
 
   // 2. ref 策略：引用父实体数据池
@@ -387,8 +420,29 @@ function buildFieldResolver(
       return createDateGenerator(field, rule);
     case "string":
       return createStringGenerator(field, rule, options?.faker);
+    case "decimal":
+      return createDecimalGenerator(rule);
   }
   return undefined;
+}
+
+/** v4.10.181+ (MockDataSpec 对称): decimal 线形态为字符串，数值样本/固定值统一转十进制文本 */
+function decimalStringIfNeeded(rule: MockFieldRule, value: unknown): unknown {
+  if (rule.kind === "decimal" && typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw new Error("[tsclient-mock] generateFromSpec: kind=decimal 的数值必须是有限数字或十进制字符串。");
+    }
+    return String(value);
+  }
+  return value;
+}
+
+function createDecimalGenerator(rule: MockFieldRule): Generator {
+  const lo = Math.trunc(rule.min ?? 0);
+  const hi = Math.trunc(rule.max ?? 100);
+  const lower = Math.min(lo, hi);
+  const span = Math.abs(hi - lo);
+  return (ctx) => String(lower + Math.floor(random01(ctx) * (span + 1)));
 }
 
 function isSequenceStrategy(rule: MockFieldRule): boolean {
@@ -439,6 +493,7 @@ function createSequenceGenerator(rule: MockFieldRule): Generator {
     const value = n;
     n += 1;
     if (rule.kind === "string") return `seq-${value}`;
+    if (rule.kind === "decimal") return String(value);
     return value;
   };
 }
@@ -456,12 +511,14 @@ function createPickerGenerator(
   let cycleIndex = 0;
   let gaussianWarned = false;
 
+  const emptyFallback = (): unknown => (rule.kind === "number" ? 0 : rule.kind === "decimal" ? "0" : "ACTIVE");
+
   return (ctx) => {
     if (distribution === "cyclic") {
-      if (pool.length === 0) return rule.kind === "number" ? 0 : "ACTIVE";
+      if (pool.length === 0) return emptyFallback();
       const value = pool[cycleIndex % pool.length];
       cycleIndex += 1;
-      return value;
+      return decimalStringIfNeeded(rule, value);
     }
     if (distribution === "gaussian") {
       if (!gaussianWarned) {
@@ -469,11 +526,11 @@ function createPickerGenerator(
         console.warn(`[tsclient-mock] 字段 "${field}" distribution=gaussian 暂不支持，降级为 uniform。`);
       }
     }
-    if (pool.length === 0) return rule.kind === "number" ? 0 : "ACTIVE";
+    if (pool.length === 0) return emptyFallback();
     if (distribution === "weighted" && weights !== undefined) {
-      return pool[weightedIndex(weights, random01(ctx))];
+      return decimalStringIfNeeded(rule, pool[weightedIndex(weights, random01(ctx))]);
     }
-    return pool[Math.floor(random01(ctx) * pool.length)];
+    return decimalStringIfNeeded(rule, pool[Math.floor(random01(ctx) * pool.length)]);
   };
 }
 

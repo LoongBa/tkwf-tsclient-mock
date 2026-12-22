@@ -50,7 +50,7 @@
       "type": "object",
       "required": ["kind", "strategy"],
       "properties": {
-        "kind": { "type": "string", "enum": ["string", "number", "boolean", "date", "enum"] },
+        "kind": { "type": "string", "enum": ["string", "number", "decimal", "boolean", "date", "enum"] },
         "strategy": {
           "type": "string",
           "enum": ["sequence", "uuid", "ref", "faker", "range", "dateRange", "pattern", "computed", "constant", "sample", "enum"]
@@ -78,11 +78,20 @@
         },
         {
           "if": { "properties": { "strategy": { "const": "range" } } },
-          "then": { "properties": { "kind": { "const": "number" } } }
+          "then": { "properties": { "kind": { "enum": ["number", "decimal"] } } }
         },
         {
           "if": { "properties": { "strategy": { "const": "sequence" } } },
-          "then": { "properties": { "kind": { "const": "number" } } }
+          "then": { "properties": { "kind": { "enum": ["number", "decimal"] } } }
+        },
+        {
+          "if": { "properties": { "strategy": { "const": "range" }, "kind": { "const": "decimal" } } },
+          "then": {
+            "properties": {
+              "min": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 },
+              "max": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 }
+            }
+          }
         },
         {
           "if": { "properties": { "strategy": { "const": "enum" } } },

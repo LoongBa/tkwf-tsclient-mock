@@ -105,6 +105,46 @@ describe("parseMockDataSpec", () => {
     expect(spec.seed).toBe(42);
     expect(spec.$schema).toBe("./spec.json");
   });
+
+  it("v4.10.181+ rejects decimal with incompatible known strategies (schema/C# aligned)", () => {
+    const invalidStrategies = ["faker", "pattern", "uuid", "dateRange", "enum", "ref", "computed"];
+    for (const strategy of invalidStrategies) {
+      const field: Record<string, unknown> = { kind: "decimal", strategy };
+      if (strategy === "dateRange") field.between = ["2026-01-01", "2026-01-02"];
+      expect(() =>
+        parseMockDataSpec(
+          JSON.stringify({ version: 1, entities: { e: { count: 1, fields: { n: field } } } }),
+        ),
+      ).toThrow(/kind 必须为/);
+    }
+  });
+
+  it("v4.10.181+ rejects decimal range non-integer or out-of-int32 bounds", () => {
+    for (const bound of [{ min: 1.5 }, { max: 1.5 }, { min: 2147483648 }, { max: -2147483649 }]) {
+      expect(() =>
+        parseMockDataSpec(
+          JSON.stringify({
+            version: 1,
+            entities: {
+              e: { count: 1, fields: { n: { kind: "decimal", strategy: "range", ...bound } } },
+            },
+          }),
+        ),
+      ).toThrow(/int32 范围内的整数/);
+    }
+  });
+
+  it("v4.10.181+ ignores prototype-chain properties as strategy (decimal + constructor/toString stays lenient)", () => {
+    for (const strategy of ["constructor", "toString", "__proto__"]) {
+      const spec = parseMockDataSpec(
+        JSON.stringify({
+          version: 1,
+          entities: { e: { count: 1, fields: { n: { kind: "decimal", strategy } } } },
+        }),
+      );
+      expect(spec.entities.e.fields.n.strategy).toBe(strategy);
+    }
+  });
 });
 
 // ── generateFromSpec ────────────────────────────────────────
@@ -289,6 +329,68 @@ describe("generateFromSpec", () => {
     for (let i = 0; i < 10; i++) {
       expect(data.counters[i].seq).toBe(i + 1);
     }
+  });
+
+  it("v4.10.181+ supports kind decimal in MockDataSpec (range/sequence/constant/sample as decimal strings)", () => {
+    const spec = parseMockDataSpec(
+      JSON.stringify({
+        version: 1,
+        entities: {
+          decimals: {
+            count: 2,
+            fields: {
+              amount: { kind: "decimal", strategy: "range", min: 1, max: 9 },
+              seq: { kind: "decimal", strategy: "sequence", start: 10 },
+              fixed: { kind: "decimal", strategy: "constant", value: 12.5 },
+              sample: { kind: "decimal", strategy: "sample", values: [1, "2.5"] },
+            },
+          },
+        },
+      }),
+    );
+    const data = generateFromSpec(spec);
+    expect(data.decimals).toHaveLength(2);
+    expect(data.decimals.map((item) => item.seq)).toEqual(["10", "11"]);
+    for (const item of data.decimals) {
+      expect(typeof item.amount).toBe("string");
+      expect(item.amount).toMatch(/^[1-9]$/);
+      expect(item.fixed).toBe("12.5");
+      expect(["1", "2.5"]).toContain(item.sample);
+    }
+  });
+
+  it("v4.10.181+ defaults decimal range to 0..100 (aligned with C#/number range)", () => {
+    const spec = parseMockDataSpec(
+      JSON.stringify({
+        version: 1,
+        entities: {
+          decimals: {
+            count: 20,
+            fields: { amount: { kind: "decimal", strategy: "range" } },
+          },
+        },
+      }),
+    );
+    const data = generateFromSpec(spec);
+    const values = data.decimals.map((item) => Number(item.amount));
+    expect(values.every((v) => Number.isInteger(v) && v >= 0 && v <= 100)).toBe(true);
+    expect(values.some((v) => v > 0)).toBe(true);
+  });
+
+  it("v4.10.181+ throws on non-finite numeric decimal value", () => {
+    const spec = parseMockDataSpec(
+      JSON.stringify({
+        version: 1,
+        entities: {
+          decimals: {
+            count: 1,
+            fields: { fixed: { kind: "decimal", strategy: "constant", value: 1 } },
+          },
+        },
+      }),
+    );
+    spec.entities.decimals.fields.fixed.value = Number.NaN;
+    expect(() => generateFromSpec(spec)).toThrow(/有限数字/);
   });
 
   it("falls back to factory heuristics when spec has no overrides", () => {
