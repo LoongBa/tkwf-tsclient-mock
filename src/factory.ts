@@ -153,11 +153,53 @@ function generateByKind(schema: MockFieldSchema, ctx: GeneratorContext): unknown
   }
 }
 
+const DECIMAL_NAME_TOKENS: ReadonlySet<string> = new Set([
+  "amount",
+  "price",
+  "total",
+  "subtotal",
+  "balance",
+  "cost",
+  "fee",
+  "paid",
+  "payable",
+  "receivable",
+  "quantity",
+  "discount",
+  "rate",
+  "score",
+]);
+
+/** v4.10.180 (ADR162): 金额/数值语义词根（CamelCase/snake_case 分词）——仅用于 string（Decimal）字段默认值。 */
+function isDecimalLikeFieldName(field: string): boolean {
+  const tokens = field
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .split(/[^A-Za-z0-9]+/)
+    .filter((token) => token.length > 0)
+    .map((token) => token.toLowerCase());
+  return tokens.some((token) => DECIMAL_NAME_TOKENS.has(token));
+}
+
+function decimalStringValue(ctx: GeneratorContext): string {
+  return String(numberInRange(ctx, 1, 99999));
+}
+
 /** 现有 minimal 逻辑（对象类型已在 generateValue 中处理） */
 function generateMinimal(field: string, schema: MockFieldSchema, ctx: GeneratorContext): unknown {
   const isIdField = schema.isId || field === "id";
   switch (schema.kind) {
-    case "string": return isIdField ? `mock-${++ctx.state.idCounter}` : `mock-${field}`;
+    case "string":
+      if (isIdField) return `mock-${++ctx.state.idCounter}`;
+      // v4.10.180 (ADR162): Decimal wire is a string. Known numeric-like field
+      // names (amount/price/total/... and semantic CamelCase/snake_case
+      // compounds) generate integer numeric strings; custom names remain
+      // mock-<field> (use _generators or _types override for arbitrary fields).
+      if (CUSTOM_STRATEGIES[field]?.strategy === "range") {
+        const c = CUSTOM_STRATEGIES[field]!;
+        return String(numberInRange(ctx, c.min ?? 0, c.max ?? 100));
+      }
+      if (isDecimalLikeFieldName(field)) return decimalStringValue(ctx);
+      return `mock-${field}`;
     case "number": { ctx.state.seed = (ctx.state.seed * 1664525 + 1013904223) & 0xFFFFFFFF; return ctx.state.seed; }
     case "boolean": return false;
     case "date": return new Date(ctx.dateBase.getTime() + ctx.state.counter * 1000);
@@ -202,7 +244,10 @@ function generateValue(field: string, schema: MockFieldSchema, depth: number, ct
       switch (customConfig.strategy) {
         case "range": {
           const { min = 0, max = 100 } = customConfig;
-          return numberInRange(ctx, min, max);
+          const numeric = numberInRange(ctx, min, max);
+          // Decimal wire is a string: string fields with range strategy keep
+          // a decimal numeric string (not a JSON number).
+          return schema.kind === "string" ? String(numeric) : numeric;
         }
         case "cycle":
           return cycleNext(ctx, ctx.enums?.[ctx.fieldName] ?? ctx.enumValues ?? []);
@@ -213,6 +258,7 @@ function generateValue(field: string, schema: MockFieldSchema, depth: number, ct
       }
     }
     if (strategy) return applyFakerMethod(strategy, ctx);
+    if (schema.kind === "string" && isDecimalLikeFieldName(field)) return decimalStringValue(ctx);
     return generateByKind(schema, ctx);
   }
 

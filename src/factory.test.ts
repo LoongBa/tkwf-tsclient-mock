@@ -151,6 +151,49 @@ describe("createMockFactory", () => {
     expect(items.map((i) => i.id)).toEqual(["mock-1", "mock-2"]);
   });
 
+  it("v4.10.180: known Decimal string fields generate integer numeric strings across naming shapes", () => {
+    interface DecimalEntity {
+      amount: string;
+      price: string;
+      totalAmount: string;
+      salesAmount: string;
+      balance: string;
+      fee: string;
+      description: string;
+      note: string;
+    }
+    const schema: Record<keyof DecimalEntity, MockFieldSchema> = {
+      amount: { kind: "string" },
+      price: { kind: "string" },
+      totalAmount: { kind: "string" },
+      salesAmount: { kind: "string" },
+      balance: { kind: "string" },
+      fee: { kind: "string" },
+      description: { kind: "string" },
+      note: { kind: "string" },
+    };
+    const check = (item: DecimalEntity): void => {
+      for (const key of ["amount", "price", "totalAmount", "salesAmount", "balance", "fee"] as const) {
+        expect(item[key]).toMatch(/^\d+$/);
+      }
+      expect(item.description).not.toMatch(/^\d+$/);
+      expect(item.note).not.toMatch(/^\d+$/);
+    };
+
+    const minimal = createMockFactory<DecimalEntity>({ _types: schema });
+    const minimalItem = minimal.make();
+    check(minimalItem);
+    expect(minimalItem.description).toBe("mock-description");
+    expect(minimalItem.note).toBe("mock-note");
+
+    const realistic = createMockFactory<DecimalEntity>({
+      _types: schema,
+      _strategy: "realistic",
+      _faker: {},
+    });
+    check(realistic.make());
+  });
+
   it("supports explicit isId on non-id fields", () => {
     interface WithId {
       id: string;
