@@ -51,6 +51,11 @@ describe("generate", () => {
     expect(result.content).toContain("MerchantSchema");
     expect(result.content).toContain('kind: "number", isId: true');
     expect(result.content).toContain('kind: "enum", enumValues: []');
+    // v4.10.181 (ADR163): 精确 Decimal 元数据经 schema literal 发射（含数组元素）
+    expect(result.content).toContain('amount: { kind: "decimal" }');
+    expect(result.content).toContain('discountAmounts: { kind: "array", element: { kind: "decimal" } }');
+    expect(result.content).toContain('nullableAmounts: { kind: "array", element: { kind: "decimal" } }');
+    expect(result.content).toContain('rate: { kind: "string" }');
   });
 
   it("query + Connection 返回生成 db.query 调用", () => {

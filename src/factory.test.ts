@@ -151,7 +151,7 @@ describe("createMockFactory", () => {
     expect(items.map((i) => i.id)).toEqual(["mock-1", "mock-2"]);
   });
 
-  it("v4.10.180: known Decimal string fields generate integer numeric strings across naming shapes", () => {
+  it("v4.10.181 (ADR163): only kind:decimal generates numeric strings; field-name heuristics are removed; arrays stay []", () => {
     interface DecimalEntity {
       amount: string;
       price: string;
@@ -161,37 +161,56 @@ describe("createMockFactory", () => {
       fee: string;
       description: string;
       note: string;
+      decimals: string[];
     }
     const schema: Record<keyof DecimalEntity, MockFieldSchema> = {
-      amount: { kind: "string" },
-      price: { kind: "string" },
-      totalAmount: { kind: "string" },
+      amount: { kind: "decimal" },
+      price: { kind: "decimal" },
+      totalAmount: { kind: "decimal" },
       salesAmount: { kind: "string" },
-      balance: { kind: "string" },
+      balance: { kind: "decimal" },
       fee: { kind: "string" },
       description: { kind: "string" },
       note: { kind: "string" },
+      decimals: { kind: "array", element: { kind: "decimal" } },
     };
     const check = (item: DecimalEntity): void => {
-      for (const key of ["amount", "price", "totalAmount", "salesAmount", "balance", "fee"] as const) {
+      for (const key of ["amount", "price", "totalAmount", "balance"] as const) {
         expect(item[key]).toMatch(/^\d+$/);
       }
-      expect(item.description).not.toMatch(/^\d+$/);
-      expect(item.note).not.toMatch(/^\d+$/);
+      // 普通 string 即使字段名为 salesAmount/fee 也不再被启发式转为数字串
+      expect(item.salesAmount).toBe("mock-salesAmount");
+      expect(item.fee).toBe("mock-fee");
+      expect(item.description).toBe("mock-description");
+      expect(item.note).toBe("mock-note");
+      expect(item.decimals).toEqual([]);
     };
 
     const minimal = createMockFactory<DecimalEntity>({ _types: schema });
-    const minimalItem = minimal.make();
-    check(minimalItem);
-    expect(minimalItem.description).toBe("mock-description");
-    expect(minimalItem.note).toBe("mock-note");
+    check(minimal.make());
 
     const realistic = createMockFactory<DecimalEntity>({
       _types: schema,
       _strategy: "realistic",
       _faker: {},
     });
-    check(realistic.make());
+    const realisticItem = realistic.make();
+    expect(realisticItem.amount).toMatch(/^\d+$/);
+    expect(realisticItem.price).toMatch(/^\d+$/);
+    expect(realisticItem.totalAmount).toMatch(/^\d+$/);
+    expect(realisticItem.balance).toMatch(/^\d+$/);
+    expect(realisticItem.salesAmount).not.toMatch(/^\d+$/);
+    expect(realisticItem.fee).not.toMatch(/^\d+$/);
+    expect(realisticItem.decimals).toEqual([]);
+  });
+
+  it("v4.10.181: explicit _generators still override kind:decimal generation", () => {
+    const schema: Record<"amount", MockFieldSchema> = { amount: { kind: "decimal" } };
+    const factory = createMockFactory<{ amount: string }>({
+      _types: schema,
+      _generators: { amount: { generator: () => "999.50" } },
+    });
+    expect(factory.make().amount).toBe("999.50");
   });
 
   it("supports explicit isId on non-id fields", () => {

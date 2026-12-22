@@ -15,6 +15,43 @@ function setup() {
 }
 
 describe("parse-dto", () => {
+  it("v4.10.181 (ADR163): @tkwf/decimal 标记映射 kind:decimal（数组元素同，保留可空元素/可空数组层级），普通 string 不误判", () => {
+    const doc = parseDoc(fixture);
+    const enumFieldNames = extractEnumFieldNames(doc);
+    const schemas = parseDtoSchemas(doc, enumFieldNames);
+    const paymentLog = schemas["PaymentLog"];
+    expect(paymentLog.amount).toEqual({ kind: "decimal" });
+    expect(paymentLog.discountAmounts).toEqual({
+      kind: "array",
+      element: { kind: "decimal" },
+    });
+    expect(paymentLog.nullableAmounts).toEqual({
+      kind: "array",
+      element: { kind: "decimal" },
+    });
+    expect(paymentLog.rate).toEqual({ kind: "string" });
+
+    // 真实 emitter 形态：Array<string | null> | null（可空列表 + 可空元素）不得被顶层 union 切坏
+    const emitterSnippet = `export interface DecimalExample {
+  /** @tkwf/decimal */
+  amount: string;
+  /** @tkwf/decimal */
+  optionalAmount: string | null;
+  /** @tkwf/decimal */
+  amounts: Array<string>;
+  /** @tkwf/decimal */
+  nullableAmounts: Array<string | null> | null;
+  rate: string;
+}`;
+    const snippetSchemas = parseDtoSchemas(parseDoc(emitterSnippet), []);
+    const decimalExample = snippetSchemas["DecimalExample"];
+    expect(decimalExample.amount).toEqual({ kind: "decimal" });
+    expect(decimalExample.optionalAmount).toEqual({ kind: "decimal" });
+    expect(decimalExample.amounts).toEqual({ kind: "array", element: { kind: "decimal" } });
+    expect(decimalExample.nullableAmounts).toEqual({ kind: "array", element: { kind: "decimal" } });
+    expect(decimalExample.rate).toEqual({ kind: "string" });
+  });
+
   it("提取枚举字段名：从 filter input 中引用 EnumOperationFilterInput 的字段", () => {
     const { enumFieldNames } = setup();
     // PaymentLogFilterInput 中 status 引用 EnumOperationFilterInput

@@ -36,6 +36,8 @@ export interface ParsedProperty {
   name: string;
   typeText: string;
   optional: boolean;
+  /** v4.10.181 (ADR163): 属性前紧邻的 @tkwf/decimal JSDoc 标记是否命中（精确 Decimal 元数据）。 */
+  decimal?: boolean;
 }
 
 export interface ParsedMethod {
@@ -182,7 +184,15 @@ function parseInterfaceBody(name: string, body: string): ParsedInterface {
   const lines = splitInterfaceBody(body);
 
   for (const line of lines) {
-    const trimmed = line.trim();
+    const raw = line.trim();
+    if (!raw) continue;
+    // v4.10.181 (ADR163): 精确 Decimal 标记位于属性前紧邻行；先剥离块/行注释再匹配成员签名
+    // （否则无分号的注释行会与下一属性粘连导致 `^(\w+)` 匹配失败）。
+    const decimalMarked = /@tkwf\/decimal\b/.test(raw);
+    const trimmed = raw
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/[^\n]*/g, "")
+      .trim();
     if (!trimmed) continue;
 
     // 方法签名: methodName(args?: Type): ReturnType;
@@ -213,6 +223,7 @@ function parseInterfaceBody(name: string, body: string): ParsedInterface {
         name: propMatch[1],
         optional: propMatch[2] === "?",
         typeText: propMatch[3].trim(),
+        ...(decimalMarked ? { decimal: true } : {}),
       });
     }
   }

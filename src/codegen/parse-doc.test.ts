@@ -68,6 +68,55 @@ describe("parse-doc", () => {
     expect(doc.filterInputNames).toContain("StringOperationFilterInput");
   });
 
+  it("v4.10.181 (ADR163): 解析真实 emitter 形态的 @tkwf/decimal 标记（标量/可空/列表/可空元素列表），普通属性不受影响", () => {
+    // 与 @tkwf/tsclient emit.test.ts 实际 emitter 输出同字节形态
+    const emitterSnippet = `export interface DecimalExample {
+  /** @tkwf/decimal */
+  amount: string;
+  /** @tkwf/decimal */
+  optionalAmount: string | null;
+  /** @tkwf/decimal */
+  amounts: Array<string>;
+  /** @tkwf/decimal */
+  nullableAmounts: Array<string | null> | null;
+  rate: string;
+}`;
+    const doc = parseDoc(emitterSnippet);
+    const iface = doc.interfaces.find((i) => i.name === "DecimalExample");
+    expect(iface?.properties.find((p) => p.name === "amount")).toMatchObject({
+      name: "amount",
+      typeText: "string",
+      optional: false,
+      decimal: true,
+    });
+    expect(iface?.properties.find((p) => p.name === "optionalAmount")).toMatchObject({
+      name: "optionalAmount",
+      typeText: "string | null",
+      optional: false,
+      decimal: true,
+    });
+    expect(iface?.properties.find((p) => p.name === "amounts")).toMatchObject({
+      name: "amounts",
+      typeText: "Array<string>",
+      optional: false,
+      decimal: true,
+    });
+    expect(iface?.properties.find((p) => p.name === "nullableAmounts")).toMatchObject({
+      name: "nullableAmounts",
+      typeText: "Array<string | null> | null",
+      optional: false,
+      decimal: true,
+    });
+    const rate = iface?.properties.find((p) => p.name === "rate");
+    expect(rate?.typeText).toBe("string");
+    expect(rate?.decimal).toBeUndefined();
+
+    const fixtureDoc = parseDoc(fixture);
+    const paymentLog = fixtureDoc.interfaces.find((i) => i.name === "PaymentLog");
+    expect(paymentLog?.properties.find((p) => p.name === "amount")?.decimal).toBe(true);
+    expect(paymentLog?.properties.find((p) => p.name === "rate")?.decimal).toBeUndefined();
+  });
+
   it("多行嵌套对象字面量的接口不被截断（深度感知）", () => {
     const src = `
 export interface NestedDto {

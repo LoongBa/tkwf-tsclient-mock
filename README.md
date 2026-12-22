@@ -1,6 +1,8 @@
 # @tkwf/tsclient-mock
 
-> **v4.10.180**: `1.6.0` — 对齐 `@tkwf/tsclient` 1.6.0（Decimal 字符串线形态，ADR162）：`createMockFactory` 对已知金额/数值字段名（`amount/price/total/quantity/discount/rate/score`，以及含 `amount/price/total/subtotal/balance/cost/fee/paid/payable/receivable/quantity/discount/rate/score` 词根的 CamelCase/snake_case 复合，minimal/realistic 路径）生成整数数值字符串（如 `"12345"`），避免 DTO `string` Decimal 字段退化为随机文本；非典型 Decimal 字段名仍以 `_generators`/`--spec` 显式覆盖（见「已知边界」）。
+> **v4.10.181**: `1.7.0` — 对齐 `@tkwf/tsclient` 1.7.0（ADR163）：mock 解析 TS emitter 在 DTO 类型接口 Decimal 字段前发射的单行 `/** @tkwf/decimal */` 元数据，映射为 `MockFieldSchema.kind:"decimal"`（数组元素同样 decimal，保留可空元素/可空数组层级；`kind` 联合新增 `"decimal"`，穷举 switch 需补分支）；zod 严格十进制正则复用 `@tkwf/tsclient/decimal-pattern` 单源，运行期 `peerDependencies` 要求 `@tkwf/tsclient ^1.7.0`。**已彻底删除金额/数值字段名启发式与任何 opt-in**：普通 string 字段即使名为 `amount/price/total/salesAmount/balance/fee/rate` 也保持普通字符串；仅标记、手写 `_types.kind:"decimal"` 或 `_generators` 产出整数数值字符串。`MockDataSpec` 跨语言 kind 枚举不变。**必须与 `@tkwf/tsclient` 1.7.0 同批升级并重生成 `ts-client.g.ts` + `ts-client.mock.g.ts`**；旧 1.6 生成的 mock schema 必须重生成。
+>
+> **v4.10.180**: `1.6.0` — 对齐 `@tkwf/tsclient` 1.6.0（Decimal 字符串线形态，ADR162）：历史版本按字段名词根启发式生成整数串（已于 1.7.0 删除，仅留历史记录）。
 >
 > **v4.10.173**: `1.5.0` — 对齐 `@tkwf/tsclient` 1.4.0：`Transport.executeRawGraphQL(query, sessionKey?, bearerToken?, options?: TkwfCallOptions)`（原位置 signal 删除）、`execute`/`RequestContext` 新字段（`timeoutMs`/`tenantId`/`idempotencyKey` 透传）。
 
@@ -639,7 +641,7 @@ const spec = loadMockDataSpec("mock-data-spec.json");
 ## 未来规划（版本路线图）
 
 > 每个版本独立走：开发方案 → 审核 → 开发 → 审核报告 → 提交（见 `docs/迭代开发过程/V{主版本}/`）。
-> 当前实现 = v1.6.0 内容。
+> 当前实现 = v1.7.0 内容。
 > **历史版本说明**：旧 v1.3.0–v1.9.0 为历史开发 tag（未独立发布，已并入 v1.2.2）；当前 v1.3.0 为全新发布，内容为 Mock Agent 支撑。
 
 | 版本 | 内容 | 说明 |
@@ -656,7 +658,8 @@ const spec = loadMockDataSpec("mock-data-spec.json");
 | **v1.4.4** | **数组返回 handler 生成修复 + 遗留收尾**：`gen-mock-handlers` 识别返回数组的 API（`XxxDto[]` / `Array<XxxDto>`），生成 `db.query(table)` 而非错误的 `db.queryOne(table)`；where/order 用 parts 累积拼装（并存均透传）；数组 mutation（createBatch）生成批量 `db.insert`；可空数组 `Xxx[] \| null` 判定；Connection pageInfo 用 first+1 探测计算真实 hasNextPage；标量返回（number/boolean）按语义分支处理（count 类返回行数、boolean 操作类返回 true、查询标量读 row.value）；**remove/delete 支持嵌套 request 包裹 id**（如 `RemoveBuddy_ExecuteArgs.request.buddyId`，修 `vars?.id` 类型错误）；**认证类 mutation 防 insert 回归**（LoginPayload/RegisterResult/ChallengeResponse 返回改生成 queryOne 预置数据） | ✅ |
 | **v1.4.5** | **handler-kind 权威化（G16 对称根治）**：`isMutation` 改由 `parsedDoc.fields`（Query/Mutation const，schema 权威——对齐主包 operationKinds 同源数据）判定，未覆盖字段回退启发式——`removeBuddy_Execute`/`createTask_Execute`（Query 根，Remove/Create 前缀）不再生成破坏性 `db.remove`/`db.insert`（G16 镜像：主包 SDK 误发 mutation 400、mock 误生成写 handler）；**mutation 标量返回补操作成功分支**（`addBuddy`/`lockX`/`unlockX`/`resetX` 等 Mutation 根布尔操作类 → `return true`，不再落 catch-all queryOne 幻影表；delete/remove 前缀标量 mutation 保留实际 `db.remove` 写语义）；**动词表统一为共享常量**（`src/codegen/verbs.ts`：`DERIVE_ENTITY_VERBS`/`OP_SUCCESS_VERBS`，补 add/lock/unlock/reset/save/upsert，消除双文件漂移） | ✅ 当前版本 |
 | **v1.5.0** | 对齐 `@tkwf/tsclient` 1.4.0：`executeRawGraphQL(query, sessionKey?, bearerToken?, options?)`（删除位置 signal）、`RequestContext` 增加 `timeoutMs`/`tenantId`/`idempotencyKey`。 | ✅ |
-| **v1.6.0** | 对齐 `@tkwf/tsclient` 1.6.0（v4.10.180）：Decimal 数值字符串（整数串）语义字段名启发（minimal/realistic，含 CamelCase/snake_case 复合词根）；非典型字段名登记为 `_generators`/`--spec` 边界。 | ✅ 当前版本 |
+| **v1.6.0** | 对齐 `@tkwf/tsclient` 1.6.0（v4.10.180）：Decimal 数值字符串（整数串）语义字段名启发（历史版本，已于 1.7.0 删除）。 | ✅ 历史 |
+| **v1.7.0** | 对齐 `@tkwf/tsclient` 1.7.0（v4.10.181）：解析 `/** @tkwf/decimal */` → `kind:"decimal"`（数组元素 decimal）；zod 严格十进制正则复用 `@tkwf/tsclient/decimal-pattern`；`templates` 支持 decimal 字面量；**彻底删除字段名启发式与 opt-in**（普通 string 保持普通字符串）；`parse-doc` 剥离注释并捕获标记；旧 schema 必须重生成。 | ✅ 当前版本 |
 | ~~历史 tag~~ | v1.3.0–v1.9.0 旧历史开发 tag（录制回放/zod/查询增强/关联过滤/双向同步/HTTP server/工厂 DSL） | 已并入 v1.2.2 |
 
 主包 `@tkwf/tsclient` v1.1.0：`DomainHostClientOptions.transport` 注入点（另一仓库，独立迭代）。
@@ -665,8 +668,8 @@ const spec = loadMockDataSpec("mock-data-spec.json");
 
 ## 已知边界
 
-- **Decimal 字符串字段识别**：v4.10.180 起 TS/Dart/ArkTS 的 Decimal DTO 字段为 `string`；mock 生成器按字段名语义词根（金额/数值常见词及 CamelCase/snake_case 复合，minimal/realistic 模式）输出整数数值字符串。**非典型 Decimal 字段名**不会被识别，仍生成普通字符串——请用 `_generators` 显式覆盖（如 `amount: () => "12.34"`）或 `--spec` 注入规则；mock 生成值不作为契约校验依据。该启发式作用于所有 `string` 字段，若普通文本字段恰好含上述词根，请用 `_generators` 明确覆盖。
-- **Line 形态**：服务端 GraphQL/REST 统一输出 Decimal JSON 字符串（框架 v4.10.180 / ADR162），mock 返回值与真实服务端一致；`Long` 保持既有 `bigint`/数字语义。
+- **Decimal 精确元数据（v4.10.181 / ADR163）**：TS emitter 在 `ts-client.g.ts` 的 DTO 类型接口 Decimal 字段（含列表）前发射 `/** @tkwf/decimal */`；mock 解析为 `kind:"decimal"` 并生成整数数值字符串（数组仍按既有 `[]` 行为）。`factory.ts` **不再有任何字段名启发式**——普通 string 字段即使名为 `amount/price/total/salesAmount/balance/fee/rate` 也按普通字符串生成（minimal `mock-<field>` / realistic 既有映射/回退），不会被误判为 Decimal。手写 `_types` 表示 Decimal 请显式写 `{ kind: "decimal" }`（`MockFieldSchema.kind` 联合新增 `"decimal"`，消费方穷举 `kind` 的 switch 需补分支），需要定制值时用 `_generators`；`_generators` 优先于 kind:"decimal" 默认生成。`MockDataSpec` 跨语言 `kind` 枚举仍为 `string|number|boolean|date|enum`（C# 校验/schema 未改）；spec-only 场景用 string+samples 或 `_generators` 覆盖；TS/`MockDataSpec` 外部 schemas 提示可携带 `kind:"decimal"` 与 C# 的不对称登记在 ADR163。旧 1.6 生成 schema 不携带标记语义，必须用 1.7.0 重生成；mock 生成值不作为契约校验依据。zod `decimal` 校验严格 GraphQL 十进制字符串（复用 `@tkwf/tsclient/decimal-pattern` 单源，拒绝 number/首尾空白/`.5`/`12.`/`+1`/前导零）。
+- **Line 形态**：服务端 GraphQL/REST 统一输出 Decimal JSON 字符串（框架 v4.10.180 / ADR162，v4.10.181 补齐集合属性与 mock 精确识别）；`Long` 保持既有 `bigint`/数字语义。
 
 ---
 

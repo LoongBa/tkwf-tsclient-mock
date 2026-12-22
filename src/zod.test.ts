@@ -15,6 +15,17 @@ describe("mockFieldSchemaToZod — 适配器映射", () => {
     expect(schema.safeParse("x").success).toBe(false);
   });
 
+  it("v4.10.181 (ADR163): decimal 仅接受严格十进制字符串（拒绝 number/空白/非法语法）", () => {
+    const schema = mockFieldSchemaToZod({ kind: "decimal" });
+    expect(schema.safeParse("12.5").success).toBe(true);
+    expect(schema.safeParse("-0.01e2").success).toBe(true);
+    expect(schema.safeParse(12.5).success).toBe(false);
+    expect(schema.safeParse(" 12.5 ").success).toBe(false);
+    expect(schema.safeParse("12.").success).toBe(false);
+    expect(schema.safeParse(".5").success).toBe(false);
+    expect(schema.safeParse("abc").success).toBe(false);
+  });
+
   it("boolean：接受布尔值，拒绝数字", () => {
     const schema = mockFieldSchemaToZod({ kind: "boolean" });
     expect(schema.safeParse(true).success).toBe(true);

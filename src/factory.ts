@@ -5,7 +5,7 @@ import type { CustomStrategyConfig } from "./mock-spec/faker-method-map.js";
 
 /** 运行时字段类型描述符 */
 export interface MockFieldSchema {
-  kind: "string" | "number" | "boolean" | "date" | "enum" | "object" | "array";
+  kind: "string" | "number" | "decimal" | "boolean" | "date" | "enum" | "object" | "array";
   enumValues?: readonly (string | number)[];
   element?: MockFieldSchema;
   fields?: Record<string, MockFieldSchema>;
@@ -145,39 +145,13 @@ function generateByKind(schema: MockFieldSchema, ctx: GeneratorContext): unknown
   switch (schema.kind) {
     case "string": return ctx.faker ? "sample" : `mock-${ctx.fieldName}`;
     case "number": { ctx.state.seed = (ctx.state.seed * 1664525 + 1013904223) & 0xFFFFFFFF; return ctx.state.seed; }
+    case "decimal": return decimalStringValue(ctx);
     case "boolean": return false;
     case "date": return advanceDate(ctx);
     case "enum": return cycleNext(ctx, ctx.enums?.[ctx.fieldName] ?? schema.enumValues ?? []);
     case "array": return [];
     default: return undefined;
   }
-}
-
-const DECIMAL_NAME_TOKENS: ReadonlySet<string> = new Set([
-  "amount",
-  "price",
-  "total",
-  "subtotal",
-  "balance",
-  "cost",
-  "fee",
-  "paid",
-  "payable",
-  "receivable",
-  "quantity",
-  "discount",
-  "rate",
-  "score",
-]);
-
-/** v4.10.180 (ADR162): 金额/数值语义词根（CamelCase/snake_case 分词）——仅用于 string（Decimal）字段默认值。 */
-function isDecimalLikeFieldName(field: string): boolean {
-  const tokens = field
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .split(/[^A-Za-z0-9]+/)
-    .filter((token) => token.length > 0)
-    .map((token) => token.toLowerCase());
-  return tokens.some((token) => DECIMAL_NAME_TOKENS.has(token));
 }
 
 function decimalStringValue(ctx: GeneratorContext): string {
@@ -190,17 +164,11 @@ function generateMinimal(field: string, schema: MockFieldSchema, ctx: GeneratorC
   switch (schema.kind) {
     case "string":
       if (isIdField) return `mock-${++ctx.state.idCounter}`;
-      // v4.10.180 (ADR162): Decimal wire is a string. Known numeric-like field
-      // names (amount/price/total/... and semantic CamelCase/snake_case
-      // compounds) generate integer numeric strings; custom names remain
-      // mock-<field> (use _generators or _types override for arbitrary fields).
-      if (CUSTOM_STRATEGIES[field]?.strategy === "range") {
-        const c = CUSTOM_STRATEGIES[field]!;
-        return String(numberInRange(ctx, c.min ?? 0, c.max ?? 100));
-      }
-      if (isDecimalLikeFieldName(field)) return decimalStringValue(ctx);
+      // v4.10.181 (ADR163): 字段名启发式已删除；普通 string 无论名称均为普通字符串，
+      // 精确 Decimal 仅经 @tkwf/decimal 元数据（kind:"decimal"）或显式 _types/_generators。
       return `mock-${field}`;
     case "number": { ctx.state.seed = (ctx.state.seed * 1664525 + 1013904223) & 0xFFFFFFFF; return ctx.state.seed; }
+    case "decimal": return decimalStringValue(ctx);
     case "boolean": return false;
     case "date": return new Date(ctx.dateBase.getTime() + ctx.state.counter * 1000);
     case "enum": { const v = ctx.enums?.[field] ?? schema.enumValues ?? []; return v[0] ?? undefined; }
@@ -229,6 +197,9 @@ function generateValue(field: string, schema: MockFieldSchema, depth: number, ct
   if (genConfig?.generator) return genConfig.generator(ctx);
   if (genConfig?.strategy) return genConfig.strategy; // simplified: just return the strategy name for now
 
+  // v4.10.181 (ADR163): 精确 Decimal 元数据（@tkwf/decimal → kind:"decimal"）优先于 realistic 名称映射
+  if (schema.kind === "decimal") return decimalStringValue(ctx);
+
   // 2. realistic 策略：字段名映射
   if (ctx.strategy === "realistic" && ctx.faker) {
     const strategy = resolveFieldStrategy(field);
@@ -243,11 +214,10 @@ function generateValue(field: string, schema: MockFieldSchema, depth: number, ct
     if (customConfig) {
       switch (customConfig.strategy) {
         case "range": {
+          // 名称映射只作用于 number 字段；普通 string 不因字段名转为数值串。
+          if (schema.kind !== "number") return generateByKind(schema, ctx);
           const { min = 0, max = 100 } = customConfig;
-          const numeric = numberInRange(ctx, min, max);
-          // Decimal wire is a string: string fields with range strategy keep
-          // a decimal numeric string (not a JSON number).
-          return schema.kind === "string" ? String(numeric) : numeric;
+          return numberInRange(ctx, min, max);
         }
         case "cycle":
           return cycleNext(ctx, ctx.enums?.[ctx.fieldName] ?? ctx.enumValues ?? []);
@@ -258,7 +228,6 @@ function generateValue(field: string, schema: MockFieldSchema, depth: number, ct
       }
     }
     if (strategy) return applyFakerMethod(strategy, ctx);
-    if (schema.kind === "string" && isDecimalLikeFieldName(field)) return decimalStringValue(ctx);
     return generateByKind(schema, ctx);
   }
 

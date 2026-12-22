@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { GRAPHQL_DECIMAL_LITERAL_PATTERN } from "@tkwf/tsclient/decimal-pattern";
 import type { MockFieldSchema } from "./factory.js";
 
 // ── 自定义校验问题类型（不暴露 zod 内部类型给消费端，避免 peerDependency 类型泄漏） ──
@@ -36,6 +37,11 @@ function toZod(schema: MockFieldSchema): z.ZodType {
   switch (schema.kind) {
     case "string":
       return z.string();
+
+    // v4.10.181 (ADR163): 精确 Decimal 元数据（@tkwf/decimal → kind:"decimal"）——严格十进制字符串
+    // （正则复用 @tkwf/tsclient 单源，与 QueryBuilder/服务端线契约一致）。
+    case "decimal":
+      return z.string().regex(GRAPHQL_DECIMAL_LITERAL_PATTERN);
 
     case "number":
       return z.number();

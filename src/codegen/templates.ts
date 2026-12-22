@@ -183,6 +183,9 @@ export function schemaLiteral(
       case "string":
         lines.push(`${indent}  ${key}: { kind: "string"${value.isId ? ', isId: true' : ''} }${comma}`);
         break;
+      case "decimal":
+        lines.push(`${indent}  ${key}: { kind: "decimal" }${comma}`);
+        break;
       case "number":
         lines.push(`${indent}  ${key}: { kind: "number"${value.isId ? ', isId: true' : ''} }${comma}`);
         break;
@@ -222,6 +225,8 @@ function schemaLiteralElement(
   switch (element.kind) {
     case "string":
       return `{ kind: "string"${element.isId ? ', isId: true' : ''} }`;
+    case "decimal":
+      return '{ kind: "decimal" }';
     case "number":
       return `{ kind: "number"${element.isId ? ', isId: true' : ''} }`;
     case "boolean":

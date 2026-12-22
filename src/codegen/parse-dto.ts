@@ -156,7 +156,7 @@ function processInterface(
   const schema: Record<string, MockFieldSchema> = {};
 
   for (const prop of iface.properties) {
-    schema[prop.name] = typeTextToSchema(
+    const resolved = typeTextToSchema(
       prop.name,
       prop.typeText,
       interfaceMap,
@@ -164,9 +164,48 @@ function processInterface(
       visited,
       iface.name,
     );
+    // v4.10.181 (ADR163): TS emitter 的 @tkwf/decimal 标记精确映射 kind:"decimal"（数组元素亦为 decimal）。
+    schema[prop.name] = prop.decimal ? markDecimalLeaf(resolved) : resolved;
   }
 
   return schema;
+}
+
+/**
+ * v4.10.181 (ADR163): 标记的 Decimal 字段将标量映射为 decimal，并保留数组嵌套层级
+ * （emitter 真实列表形态为 `Array<string>` / `Array<string | null> | null`）。
+ */
+function markDecimalLeaf(schema: MockFieldSchema): MockFieldSchema {
+  if (schema.kind === "array") {
+    return {
+      kind: "array",
+      element: schema.element ? markDecimalLeaf(schema.element) : { kind: "decimal" },
+    };
+  }
+  return { kind: "decimal" };
+}
+
+/**
+ * 按顶层 `|` 分割联合类型（尖括号/方括号/圆括号/花括号深度感知）——
+ * 避免把 `Array<string | null> | null` 误切成 `Array<string`。
+ */
+function splitTopLevelUnion(typeText: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < typeText.length; i++) {
+    const ch = typeText[i];
+    if (ch === "<" || ch === "[" || ch === "{" || ch === "(") {
+      depth++;
+    } else if (ch === ">" || ch === "]" || ch === "}" || ch === ")") {
+      depth = Math.max(0, depth - 1);
+    } else if (ch === "|" && depth === 0) {
+      parts.push(typeText.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  parts.push(typeText.slice(start).trim());
+  return parts;
 }
 
 function typeTextToSchema(
@@ -177,10 +216,10 @@ function typeTextToSchema(
   visited: Set<string>,
   currentInterfaceName: string,
 ): MockFieldSchema {
-  // 处理联合类型（如 `string | null`）→ 取第一个非 null/undefined 子类型
-  if (typeText.includes("|")) {
-    const parts = typeText.split("|").map((s) => s.trim());
-    const nonNull = parts.find((t) => t !== "null" && t !== "undefined");
+  // 处理联合类型（如 `string | null`、`Array<string | null> | null`）→ 取顶层第一个非 null/undefined 子类型
+  const unionParts = splitTopLevelUnion(typeText);
+  if (unionParts.length > 1) {
+    const nonNull = unionParts.find((t) => t !== "null" && t !== "undefined");
     if (nonNull) {
       return typeTextToSchema(fieldName, nonNull, interfaceMap, enumFieldNames, visited, currentInterfaceName);
     }

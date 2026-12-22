@@ -82,6 +82,13 @@ export interface PaymentLog {
   status: string;
   createTime: string;
   isDeleted: boolean;
+  /** @tkwf/decimal */
+  amount: string;
+  /** @tkwf/decimal */
+  discountAmounts: Array<string> | null;
+  /** @tkwf/decimal */
+  nullableAmounts: Array<string | null> | null;
+  rate: string;
   tags?: string[];
   meta?: Record<string, string>;
   extra?: { nested: string; value: number };
