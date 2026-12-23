@@ -115,7 +115,7 @@
         },
         {
           "if": { "properties": { "strategy": { "const": "computed" } } },
-          "then": { "properties": { "kind": { "enum": ["string", "number"] } } }
+          "then": { "properties": { "kind": { "enum": ["string", "number", "decimal"] } } }
         }
       ]
     },

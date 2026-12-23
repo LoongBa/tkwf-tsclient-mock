@@ -14,6 +14,16 @@
 import type { GeneratorConfig, GeneratorContext, MockFieldSchema } from "./factory.js";
 import { createMockFactory } from "./factory.js";
 import type { DatasetSeed } from "./mock-db.js";
+import {
+  decimalAdd,
+  decimalDivide,
+  decimalIsZero,
+  decimalMultiply,
+  decimalSubtract,
+  decimalZero,
+  formatDecimal,
+  parseDecimalInput,
+} from "./decimal-math.js";
 
 // ── 类型定义 ──
 
@@ -96,7 +106,7 @@ const STRATEGY_KINDS: Record<string, readonly string[]> = {
   pattern: ["string"],
   uuid: ["string"],
   ref: ["string", "number"],
-  computed: ["string", "number"],
+  computed: ["string", "number", "decimal"],
 };
 
 // ── parseMockDataSpec ──
@@ -432,7 +442,9 @@ function decimalStringIfNeeded(rule: MockFieldRule, value: unknown): unknown {
     if (!Number.isFinite(value)) {
       throw new Error("[tsclient-mock] generateFromSpec: kind=decimal 的数值必须是有限数字或十进制字符串。");
     }
-    return String(value);
+    // v4.10.183 (C8): 复用 formatDecimal，消 String(1e-7) → "1e-7" vs C# "0.0000001" 分叉。
+    const parsed = parseDecimalInput(value);
+    return parsed === undefined ? String(value) : formatDecimal(parsed);
   }
   return value;
 }
@@ -656,6 +668,11 @@ function buildTypeHints(
   for (const [field, rule] of Object.entries(entity.fields)) {
     hints[field] = ruleToSchema(rule);
   }
+  // v4.10.183 (C-37/C5): decimal computed 字段由 applyComputed 写入，不参与工厂预生成
+  // （否则计算无值/溢出时会残留工厂默认值，与 C# 语义分叉）；number/string 保持原行为。
+  for (const [field, rule] of Object.entries(entity.fields)) {
+    if (rule.kind === "decimal" && rule.compute !== undefined) delete hints[field];
+  }
   return Object.keys(hints).length > 0 ? hints : undefined;
 }
 
@@ -683,7 +700,9 @@ function applyComputed(entity: MockEntitySpec, items: Record<string, unknown>[])
   for (const item of items) {
     for (const [field, rule] of Object.entries(entity.fields)) {
       if (rule.compute !== undefined) {
-        const value = evaluateCompute(rule.compute, item);
+        const value = rule.kind === "decimal"
+          ? evaluateComputeDecimal(rule.compute, item)
+          : evaluateCompute(rule.compute, item);
         if (value !== undefined) item[field] = value;
       }
     }
@@ -758,6 +777,80 @@ function resolveOperand(
     }
     return value;
   }
+  return undefined;
+}
+
+/**
+ * v4.10.183 (C-37): kind:"decimal" computed 精确十进制求值（BigInt；与 .NET decimal 同域/同精度）。
+ * 返回规范十进制文本或 undefined（无值/溢出）。
+ */
+function evaluateComputeDecimal(expr: MockComputeExpr, record: Record<string, unknown>): unknown {
+  if (ARITHMETIC_OPS.includes(expr.op as (typeof ARITHMETIC_OPS)[number])) {
+    let result = decimalZero();
+    let started = false;
+    for (const operand of expr.operands) {
+      const raw = resolveOperandDecimal(operand, record);
+      if (raw === undefined || raw === null) continue;
+      const num = parseDecimalInput(raw);
+      if (num === undefined) continue;
+      if (expr.op === "add") {
+        const next = decimalAdd(result, num);
+        if (next === undefined) return undefined;
+        result = next;
+      } else if (expr.op === "subtract") {
+        if (started) {
+          const next = decimalSubtract(result, num);
+          if (next === undefined) return undefined;
+          result = next;
+        } else {
+          result = num;
+        }
+      } else if (expr.op === "multiply") {
+        if (started) {
+          const next = decimalMultiply(result, num);
+          if (next === undefined) return undefined;
+          result = next;
+        } else {
+          result = num;
+        }
+      } else if (!decimalIsZero(num)) {
+        if (started) {
+          const next = decimalDivide(result, num);
+          if (next === undefined) return undefined;
+          result = next;
+        } else {
+          result = num;
+        }
+      }
+      started = true;
+    }
+    return started ? formatDecimal(result) : undefined;
+  }
+  // coalesce：返回首个非 null/undefined 操作数；number 规范文本、string 原样保留（对齐 C# wire 语义）
+  if (expr.op === "coalesce") {
+    for (const operand of expr.operands) {
+      const value = resolveOperandDecimal(operand, record);
+      if (value !== undefined && value !== null) {
+        if (typeof value === "number") {
+          const parsed = parseDecimalInput(value);
+          if (parsed === undefined) continue; // C5/MINOR-4: 超域数值字面量视为无值，继续下一操作数
+          return formatDecimal(parsed);
+        }
+        return value;
+      }
+    }
+    return undefined;
+  }
+  return undefined;
+}
+
+function resolveOperandDecimal(
+  operand: MockComputeExpr["operands"][number],
+  record: Record<string, unknown>,
+): unknown {
+  if (operand.literal !== undefined) return operand.literal;
+  if (operand.expr !== undefined) return evaluateComputeDecimal(operand.expr, record);
+  if (operand.field !== undefined) return record[operand.field];
   return undefined;
 }
 

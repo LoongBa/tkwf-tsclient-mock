@@ -1,5 +1,7 @@
 # @tkwf/tsclient-mock
 
+> **v4.10.183+**: `1.8.0` — **MockDataSpec `computed` + `kind:"decimal"`**（C-37 闭环）：schema/TS/C# 三端允许 `strategy:"computed"` 搭配 `kind:"decimal"`；TS 以 BigInt 实现与 .NET `decimal` 同域/同精度语义（96 位尾数 `MAX96`、scale≤28、half-even 缩 scale/除法 max 可容 scale、溢出该字段无值）；操作数严格语法（trim/符号/数字/单小数点，无指数/千分位/空串）；coalesce 读取字段线形态（C# 优先 `rawDecimalValues`，`"2.50"` 保留）；`decimalStringIfNeeded` 复用 `formatDecimal` 消 `1e-7` 指数分叉。**须与 `@tkwf/tsclient` 1.7.0 同批升级**；`kind:"number"` computed 字符串操作数解析分歧为已登记边界（TS `Number` vs C# 严格语法）。
+>
 > **v4.10.181+**: `1.7.1` — v4.10.181（`1.7.0`）对齐 `@tkwf/tsclient` 1.7.0（ADR163）：mock 解析 TS emitter 在 DTO 类型接口 Decimal 字段前发射的单行 `/** @tkwf/decimal */` 元数据，映射为 `MockFieldSchema.kind:"decimal"`（数组元素同样 decimal，保留可空元素/可空数组层级；`kind` 联合新增 `"decimal"`，穷举 switch 需补分支）；zod 严格十进制正则复用 `@tkwf/tsclient/decimal-pattern` 单源，运行期 `peerDependencies` 要求 `@tkwf/tsclient ^1.7.0`。**已彻底删除金额/数值字段名启发式与任何 opt-in**：普通 string 字段即使名为 `amount/price/total/salesAmount/balance/fee/rate` 也保持普通字符串；仅标记、手写 `_types.kind:"decimal"` 或 `_generators` 产出整数数值字符串。`MockDataSpec` 跨语言 kind 枚举现新增 `"decimal"`（v4.10.181+ / 1.7.1 对齐：TS `parseMockDataSpec`/`generateFromSpec` 与 C# `MockDataSpecValidator`/`BogusDataGenerator`、`mock-data-spec.schema.json` 均支持；`range`/`sequence`/`constant`/`sample` 等产出十进制字符串/文本）。**必须与 `@tkwf/tsclient` 1.7.0 同批升级并重生成 `ts-client.g.ts` + `ts-client.mock.g.ts`**；旧 1.6 生成的 mock schema 必须重生成。
 >
 > **v4.10.180**: `1.6.0` — 对齐 `@tkwf/tsclient` 1.6.0（Decimal 字符串线形态，ADR162）：历史版本按字段名词根启发式生成整数串（已于 1.7.0 删除，仅留历史记录）。
@@ -586,6 +588,8 @@ db.buildDataset(seed);
 ```
 
 > **v1.4.1 管线顺序**：computed 在 belongsTo 关系填充 FK 之后求值，因此 computed 字段可以引用 relation 填充的 FK 字段（如 `coalesce(storeId, 0)`）。求值顺序：`makeN → applyRelations → applyComputed → applyNullable → collectIds`。computed 按字段声明顺序求值，依赖项需先声明。
+>
+> **v4.10.183（C-37）**：`kind:"decimal"` 的 computed 字段用精确十进制求值（TS `decimal-math.ts` BigInt / C# `decimal`），输出规范十进制文本；`kind:"number"`/`"string"` 保持原行为。
 
 ### 场景化生成（v1.4.1）
 
@@ -660,7 +664,8 @@ const spec = loadMockDataSpec("mock-data-spec.json");
 | **v1.5.0** | 对齐 `@tkwf/tsclient` 1.4.0：`executeRawGraphQL(query, sessionKey?, bearerToken?, options?)`（删除位置 signal）、`RequestContext` 增加 `timeoutMs`/`tenantId`/`idempotencyKey`。 | ✅ |
 | **v1.6.0** | 对齐 `@tkwf/tsclient` 1.6.0（v4.10.180）：Decimal 数值字符串（整数串）语义字段名启发（历史版本，已于 1.7.0 删除）。 | ✅ 历史 |
 | **v1.7.0** | 对齐 `@tkwf/tsclient` 1.7.0（v4.10.181）：解析 `/** @tkwf/decimal */` → `kind:"decimal"`（数组元素 decimal）；zod 严格十进制正则复用 `@tkwf/tsclient/decimal-pattern`；`templates` 支持 decimal 字面量；**彻底删除字段名启发式与 opt-in**（普通 string 保持普通字符串）；`parse-doc` 剥离注释并捕获标记；旧 schema 必须重生成。 | ✅ 历史 |
-| **v1.7.1** | **MockDataSpec 跨语言 `decimal` 对齐**：`kind` 枚举新增 `"decimal"`（TS `parseMockDataSpec`/`generateFromSpec`、C# `MockDataSpecValidator`/`BogusDataGenerator`、schema 同步）；`range`/`sequence` 允许 decimal（decimal range 缺省 `0..100`、边界 int32 整数），`constant`/`sample` 数值输出规范十进制文本（与 TS 一致）；TS parser 对 kind=decimal 的已知不兼容 strategy 补 fail-loud（其他 kind/未知策略沿既有宽松，C# 更严）；decimal range 缺省 `0..100`、`min`/`max` 为 int32 整数；schema/技能副本同步。 | ✅ 当前版本 |
+| **v1.7.1** | **MockDataSpec 跨语言 `decimal` 对齐**：`kind` 枚举新增 `"decimal"`（TS `parseMockDataSpec`/`generateFromSpec`、C# `MockDataSpecValidator`/`BogusDataGenerator`、schema 同步）；`range`/`sequence` 允许 decimal（decimal range 缺省 `0..100`、边界 int32 整数），`constant`/`sample` 数值输出规范十进制文本（与 TS 一致）；TS parser 对 kind=decimal 的已知不兼容 strategy 补 fail-loud（其他 kind/未知策略沿既有宽松，C# 更严）；decimal range 缺省 `0..100`、`min`/`max` 为 int32 整数；schema/技能副本同步。 | ✅ 历史 |
+| **v1.8.0** | **MockDataSpec `computed` + `kind:"decimal"`（v4.10.183 / C-37 闭环）**：schema/TS/C# 允许 computed+decimal；TS 新增 BigInt 精确十进制（`decimal-math.ts`，与 .NET decimal 同域：96 位尾数 MAX96、scale≤28、half-even 缩 scale/除法、溢出字段无值）；严格操作数语法（无指数/千分位/空串）；coalesce 线形态（C# `rawDecimalValues` 优先）；`decimalStringIfNeeded` 复用 `formatDecimal`（`1e-7 → "0.0000001"`）。`kind:"number"` computed 字符串操作数解析差异登记边界。 | ✅ 当前版本 |
 | ~~历史 tag~~ | v1.3.0–v1.9.0 旧历史开发 tag（录制回放/zod/查询增强/关联过滤/双向同步/HTTP server/工厂 DSL） | 已并入 v1.2.2 |
 
 主包 `@tkwf/tsclient` v1.1.0：`DomainHostClientOptions.transport` 注入点（另一仓库，独立迭代）。
@@ -669,7 +674,7 @@ const spec = loadMockDataSpec("mock-data-spec.json");
 
 ## 已知边界
 
-- **Decimal 精确元数据（v4.10.181 / ADR163）**：TS emitter 在 `ts-client.g.ts` 的 DTO 类型接口 Decimal 字段（含列表）前发射 `/** @tkwf/decimal */`；mock 解析为 `kind:"decimal"` 并生成整数数值字符串（数组仍按既有 `[]` 行为）。`factory.ts` **不再有任何字段名启发式**——普通 string 字段即使名为 `amount/price/total/salesAmount/balance/fee/rate` 也按普通字符串生成（minimal `mock-<field>` / realistic 既有映射/回退），不会被误判为 Decimal。手写 `_types` 表示 Decimal 请显式写 `{ kind: "decimal" }`（`MockFieldSchema.kind` 联合新增 `"decimal"`，消费方穷举 `kind` 的 switch 需补分支），需要定制值时用 `_generators`；`_generators` 优先于 kind:"decimal" 默认生成。MockDataSpec 跨语言 `kind` 增 `"decimal"`：`range`/`sequence` 允许 decimal，decimal `range` 缺省 `0..100`、`min`/`max` 为 int32 整数；`constant`/`sample` 及 typed decimal 字段均输出规范十进制文本（JSON 数值字面量去尾随零、字符串样本原样），`DatasetSeedLoader`/`DatasetSeed.GetRows` 用 `TkwfDecimalJsonConverter` 兼容回读 number/string；TS parser 对 kind=decimal 的已知不兼容 strategy fail-loud（其他 kind 与未知/遗留 strategy 既有宽松登记边界）；数值字面量高精度/超大指数请用字符串。**登记边界（C-37）**：`strategy:"computed"` 仅允许 `kind:"string"`/`"number"`（schema/TS/C# 三端一致），computed 派生字段仍输出 JSON number 而非十进制字符串（消费方 UI `DecimalLike` 兼容）；需要精确 Decimal 文本请由服务端字段或非 computed 规则提供，后续如需 computed+decimal 另行立项。旧 1.6 生成 schema 不携带标记语义，必须用 1.7.0+ 重生成；mock 生成值不作为契约校验依据。zod `decimal` 校验严格 GraphQL 十进制字符串（复用 `@tkwf/tsclient/decimal-pattern` 单源，拒绝 number/首尾空白/`.5`/`12.`/`+1`/前导零）。
+- **Decimal 精确元数据（v4.10.181 / ADR163）**：TS emitter 在 `ts-client.g.ts` 的 DTO 类型接口 Decimal 字段（含列表）前发射 `/** @tkwf/decimal */`；mock 解析为 `kind:"decimal"` 并生成整数数值字符串（数组仍按既有 `[]` 行为）。`factory.ts` **不再有任何字段名启发式**——普通 string 字段即使名为 `amount/price/total/salesAmount/balance/fee/rate` 也按普通字符串生成（minimal `mock-<field>` / realistic 既有映射/回退），不会被误判为 Decimal。手写 `_types` 表示 Decimal 请显式写 `{ kind: "decimal" }`（`MockFieldSchema.kind` 联合新增 `"decimal"`，消费方穷举 `kind` 的 switch 需补分支），需要定制值时用 `_generators`；`_generators` 优先于 kind:"decimal" 默认生成。MockDataSpec 跨语言 `kind` 增 `"decimal"`：`range`/`sequence` 允许 decimal，decimal `range` 缺省 `0..100`、`min`/`max` 为 int32 整数；`constant`/`sample` 及 typed decimal 字段均输出规范十进制文本（JSON 数值字面量去尾随零、字符串样本原样），`DatasetSeedLoader`/`DatasetSeed.GetRows` 用 `TkwfDecimalJsonConverter` 兼容回读 number/string；TS parser 对 kind=decimal 的已知不兼容 strategy fail-loud（其他 kind 与未知/遗留 strategy 既有宽松登记边界）；数值字面量高精度/超大指数请用字符串。**computed+decimal（v4.10.183 / C-37 已闭环，1.8.0）**：`strategy:"computed"` 允许 `kind:"decimal"`；输出规范十进制文本（无指数/无尾随零），与 .NET `decimal` 同域（96 位尾数 MAX96、scale≤28、half-even、溢出该字段无值）；操作数严格语法（trim + 符号 + 数字 + 单小数点，无指数/千分位/空串）；coalesce 字段引用读取线形态（decimal 属性字符串样本 `"2.50"` 保留）。**登记边界**：① `kind:"number"` computed 的字符串操作数解析仍存在跨端差异（TS `Number` 接受指数/空串→0；C# 严格语法拒绝指数/空串/千分位）——本次不改；需要跨端一致请用 `kind:"decimal"`；② **高精度 JSON number 字面量**：TS 经 `JSON.parse` 先落 IEEE754 double（≤17 位有效数字），C# 按原始文本精确解析；高精度操作数请使用**字符串字面量**（共享向量以此为准）。旧 1.6 生成 schema 不携带标记语义，必须用 1.7.0+ 重生成；mock 生成值不作为契约校验依据。zod `decimal` 校验严格 GraphQL 十进制字符串（复用 `@tkwf/tsclient/decimal-pattern` 单源，拒绝 number/首尾空白/`.5`/`12.`/`+1`/前导零）。
 - **Line 形态**：服务端 GraphQL/REST 统一输出 Decimal JSON 字符串（框架 v4.10.180 / ADR162，v4.10.181 补齐集合属性与 mock 精确识别）；`Long` 保持既有 `bigint`/数字语义。
 
 ---

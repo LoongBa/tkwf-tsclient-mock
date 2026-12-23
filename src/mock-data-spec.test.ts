@@ -107,7 +107,7 @@ describe("parseMockDataSpec", () => {
   });
 
   it("v4.10.181+ rejects decimal with incompatible known strategies (schema/C# aligned)", () => {
-    const invalidStrategies = ["faker", "pattern", "uuid", "dateRange", "enum", "ref", "computed"];
+    const invalidStrategies = ["faker", "pattern", "uuid", "dateRange", "enum", "ref"];
     for (const strategy of invalidStrategies) {
       const field: Record<string, unknown> = { kind: "decimal", strategy };
       if (strategy === "dateRange") field.between = ["2026-01-01", "2026-01-02"];
@@ -254,6 +254,104 @@ describe("generateFromSpec", () => {
       const discount = (inv.discountAmount as number) ?? 0;
       expect(inv.netAmount).toBe(total - discount);
     }
+  });
+
+  it("v4.10.183 (C-37): supports computed + decimal with exact .NET decimal semantics", () => {
+    const spec = parseMockDataSpec(
+      JSON.stringify({
+        version: 1,
+        entities: {
+          calc: {
+            count: 1,
+            fields: {
+              price: { kind: "decimal", strategy: "sample", values: ["2.50"] },
+              tiny: { kind: "decimal", strategy: "constant", value: 1e-7 },
+              sum01: { kind: "decimal", strategy: "computed", compute: { op: "add", operands: [{ literal: 0.1 }, { literal: 0.2 }] } },
+              diff: { kind: "decimal", strategy: "computed", compute: { op: "subtract", operands: [{ literal: 5 }, { literal: 0.2 }] } },
+              prod: { kind: "decimal", strategy: "computed", compute: { op: "multiply", operands: [{ literal: 0.1 }, { literal: 0.2 }] } },
+              q10_4: { kind: "decimal", strategy: "computed", compute: { op: "divide", operands: [{ literal: 10 }, { literal: 4 }] } },
+              q1_3: { kind: "decimal", strategy: "computed", compute: { op: "divide", operands: [{ literal: 1 }, { literal: 3 }] } },
+              q2_3: { kind: "decimal", strategy: "computed", compute: { op: "divide", operands: [{ literal: 2 }, { literal: 3 }] } },
+              q60_7: { kind: "decimal", strategy: "computed", compute: { op: "divide", operands: [{ literal: 60 }, { literal: 7 }] } },
+              q25_3: { kind: "decimal", strategy: "computed", compute: { op: "divide", operands: [{ literal: 25 }, { literal: 3 }] } },
+              q800_9: { kind: "decimal", strategy: "computed", compute: { op: "divide", operands: [{ literal: 800 }, { literal: 9 }] } },
+              q22_3: { kind: "decimal", strategy: "computed", compute: { op: "divide", operands: [{ literal: 22 }, { literal: 3 }] } },
+              q100_3: { kind: "decimal", strategy: "computed", compute: { op: "divide", operands: [{ literal: 100 }, { literal: 3 }] } },
+              q1e28_3: { kind: "decimal", strategy: "computed", compute: { op: "divide", operands: [{ literal: 1e28 }, { literal: 3 }] } },
+              q4e28_3: { kind: "decimal", strategy: "computed", compute: { op: "divide", operands: [{ literal: 4e28 }, { literal: 3 }] } },
+              q1_2e28: { kind: "decimal", strategy: "computed", compute: { op: "divide", operands: [{ literal: 1 }, { literal: 2e28 }] } },
+              q3_2e28: { kind: "decimal", strategy: "computed", compute: { op: "divide", operands: [{ literal: 3 }, { literal: 2e28 }] } },
+              qCarry: {
+                kind: "decimal",
+                strategy: "computed",
+                compute: { op: "divide", operands: [{ literal: "19999999999999999999999999999" }, { literal: "20000000000000000000000000000" }] },
+              },
+              mul9: { kind: "decimal", strategy: "computed", compute: { op: "multiply", operands: [{ literal: "0.9999999999999999999999999999" }, { literal: 9 }] } },
+              mulScale: { kind: "decimal", strategy: "computed", compute: { op: "multiply", operands: [{ literal: "1.2345678901234567890123456789" }, { literal: 9 }] } },
+              addScale: { kind: "decimal", strategy: "computed", compute: { op: "add", operands: [{ literal: "7922816251426433759354395033.5" }, { literal: 0.5 }] } },
+              overflowAdd: { kind: "decimal", strategy: "computed", compute: { op: "add", operands: [{ literal: "79228162514264337593543950335" }, { literal: 1 }] } },
+              badExp: { kind: "decimal", strategy: "computed", compute: { op: "add", operands: [{ literal: "1e-7" }] } },
+              badComma: { kind: "decimal", strategy: "computed", compute: { op: "add", operands: [{ literal: "1,234.5" }] } },
+              badEmpty: { kind: "decimal", strategy: "computed", compute: { op: "add", operands: [{ literal: "" }] } },
+              coalesceSample: { kind: "decimal", strategy: "computed", compute: { op: "coalesce", operands: [{ field: "price" }, { literal: 0 }] } },
+              coalesceZero: { kind: "decimal", strategy: "computed", compute: { op: "coalesce", operands: [{ field: "missing" }, { literal: 0 }] } },
+              totalPoints: { kind: "decimal", strategy: "computed", compute: { op: "multiply", operands: [{ literal: 123 }, { literal: 0.6 }] } },
+              activePoints: { kind: "decimal", strategy: "computed", compute: { op: "multiply", operands: [{ field: "totalPoints" }, { literal: 0.6 }] } },
+              parseRounded: { kind: "decimal", strategy: "computed", compute: { op: "add", operands: [{ literal: "7.92281625142643375935439503451" }] } },
+              mulRounded: { kind: "decimal", strategy: "computed", compute: { op: "multiply", operands: [{ literal: "1.2988223362994153703859663991" }, { literal: 6.1 }] } },
+              noValueField: { kind: "decimal", strategy: "computed", compute: { op: "add", operands: [{ literal: "79228162514264337593543950335" }, { literal: 1 }] } },
+              fallbackFromNoValue: { kind: "decimal", strategy: "computed", compute: { op: "coalesce", operands: [{ field: "noValueField" }, { literal: 7 }] } },
+              arithFromNoValue: { kind: "decimal", strategy: "computed", compute: { op: "add", operands: [{ field: "noValueField" }, { literal: 2 }] } },
+              coalesceOverflowNum: { kind: "decimal", strategy: "computed", compute: { op: "coalesce", operands: [{ literal: 1e40 }, { literal: 7 }] } },
+              coalesceOverflowAll: { kind: "decimal", strategy: "computed", compute: { op: "coalesce", operands: [{ literal: 1e40 }] } },
+              badDotLeading: { kind: "decimal", strategy: "computed", compute: { op: "add", operands: [{ literal: ".5" }] } },
+              badPlusDotLeading: { kind: "decimal", strategy: "computed", compute: { op: "add", operands: [{ literal: "+.5" }] } },
+              numberComputed: { kind: "number", strategy: "computed", compute: { op: "add", operands: [{ literal: 1 }, { literal: 2 }] } },
+            },
+          },
+        },
+      }),
+    );
+    const item = generateFromSpec(spec).calc[0];
+    expect(item.sum01).toBe("0.3");
+    expect(item.diff).toBe("4.8");
+    expect(item.prod).toBe("0.02");
+    expect(item.q10_4).toBe("2.5");
+    expect(item.q1_3).toBe("0.3333333333333333333333333333");
+    expect(item.q2_3).toBe("0.6666666666666666666666666667");
+    expect(item.q60_7).toBe("8.571428571428571428571428571");
+    expect(item.q25_3).toBe("8.333333333333333333333333333");
+    expect(item.q800_9).toBe("88.88888888888888888888888889");
+    expect(item.q22_3).toBe("7.3333333333333333333333333333");
+    expect(item.q100_3).toBe("33.333333333333333333333333333");
+    expect(item.q1e28_3).toBe("3333333333333333333333333333.3");
+    expect(item.q4e28_3).toBe("13333333333333333333333333333");
+    expect(item.q1_2e28).toBe("0");
+    expect(item.q3_2e28).toBe("0.0000000000000000000000000002");
+    expect(item.qCarry).toBe("1");
+    expect(item.mul9).toBe("8.999999999999999999999999999");
+    expect(item.mulScale).toBe("11.11111101111111110111111111");
+    expect(item.addScale).toBe("7922816251426433759354395034");
+    expect(item.coalesceSample).toBe("2.50");
+    expect(item.coalesceZero).toBe("0");
+    expect(item.totalPoints).toBe("73.8");
+    expect(item.activePoints).toBe("44.28");
+    expect(item.parseRounded).toBe("7.922816251426433759354395035");
+    expect(item.mulRounded).toBe("7.922816251426433759354395035");
+    expect(item.fallbackFromNoValue).toBe("7");
+    expect(item.arithFromNoValue).toBe("2");
+    expect(item.coalesceOverflowNum).toBe("7");
+    expect(item.tiny).toBe("0.0000001");
+    expect(typeof item.numberComputed).toBe("number");
+    expect(item.numberComputed).toBe(3);
+    expect(item.overflowAdd).toBeUndefined();
+    expect(item.noValueField).toBeUndefined();
+    expect(item.coalesceOverflowAll).toBeUndefined();
+    expect(item.badExp).toBeUndefined();
+    expect(item.badComma).toBeUndefined();
+    expect(item.badEmpty).toBeUndefined();
+    expect(item.badDotLeading).toBeUndefined();
+    expect(item.badPlusDotLeading).toBeUndefined();
   });
 
   it("applies nullable with weight ~0.3 (25-35% null in 1000 items)", () => {
